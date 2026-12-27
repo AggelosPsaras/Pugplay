@@ -219,7 +219,9 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
-export function Settings({ onClose, onChanged, onError }: {
+export function Settings({ names, onNames, onClose, onChanged, onError }: {
+  names: boolean;
+  onNames: (on: boolean) => void;
   onClose: () => void;
   onChanged: () => void;
   onError: (e: unknown) => void;
@@ -250,6 +252,13 @@ export function Settings({ onClose, onChanged, onError }: {
             api.setAutostart(on).then(() => setAuto(on), onError);
           }}
         />
+      </label>
+      <label className="row">
+        <span>
+          Show names
+          <small>Under each cover in the library</small>
+        </span>
+        <input type="checkbox" role="switch" checked={names} onChange={(e) => onNames(e.target.checked)} />
       </label>
       <div className="row">
         <span>

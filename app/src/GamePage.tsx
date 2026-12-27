@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ago, bytes, coverUrl, duration, isMinecraft, type Game } from "./api";
 import { Back, Play } from "./Icons";
 import type { MenuItem } from "./Menu";
-import type { State } from "./now";
-import { Timer } from "./NowPlaying";
+import { playLabel, type State } from "./now";
+import { Timer } from "./Timer";
 
 /** One game's page. Nothing starts until Play is pressed. */
 export function GamePage({ game: g, back, state, since, actions, onPlay, onFolder, onClose }: {
@@ -66,15 +66,15 @@ export function GamePage({ game: g, back, state, since, actions, onPlay, onFolde
           <div className="start">
             <button className="play" disabled={starting || !!state} onClick={() => { setStarting(true); onPlay(); }}>
               <Play />
-              {state === "running" ? "Running" : state ? "Client open" : g.direct ? (starting ? "Starting" : "Play") : unchosen ? "Choose a launcher" : `Open ${g.launcher}`}
+              {playLabel(g, state, starting)}
             </button>
             {since !== undefined && <span className="on"><Timer since={since} /> this session</span>}
             {state === "client" && <span className="on">Time counts once a match starts</span>}
           </div>
           {!g.direct && !unchosen && <p className="hint">This one can't be started from here. Press play in {g.launcher} once it opens.</p>}
           <dl>
-            <div><dt>Played</dt><dd>{duration(g.played)}</dd></div>
-            <div><dt>Last played</dt><dd>{ago(g.lastPlayed) || "Not recorded yet"}</dd></div>
+            {duration(g.played) && <div><dt>Played</dt><dd>{duration(g.played)}</dd></div>}
+            {g.lastPlayed > 0 && <div><dt>Last played</dt><dd>{ago(g.lastPlayed)}</dd></div>}
             <div>
               <dt>Size</dt>
               <dd>

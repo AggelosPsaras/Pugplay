@@ -42,8 +42,11 @@ pub struct Item {
     launcher: String,
     has_folder: bool,
     cover: Option<String>,
-    /// A wide picture for "Continue playing".
+    /// A wide picture for thumbnails.
     banner: Option<String>,
+    /// Very wide art and the game's logo, for the top of the library.
+    hero: Option<String>,
+    logo: Option<String>,
     custom_cover: bool,
     /// Bytes on disk, once known.
     size: Option<i64>,
@@ -81,6 +84,8 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
                 custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
                 cover: e.cover.and_then(|c| file(c.0)),
                 banner: e.banner.and_then(file),
+                hero: e.hero.art.and_then(file),
+                logo: e.hero.logo.and_then(file),
                 id: e.game.id,
                 name: e.game.name,
                 store: e.game.store,

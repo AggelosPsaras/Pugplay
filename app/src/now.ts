@@ -19,10 +19,17 @@ export function byRecent(playing: Running[]) {
     (at(a) === at(b) ? 0 : at(a) - at(b)) || b.lastPlayed - a.lastPlayed || a.name.localeCompare(b.name);
 }
 
-/** Games to go back to, without those already running. */
-export function toContinue(games: Game[], playing: Running[], count: number): Game[] {
+/** What the top of the library offers: running games, then the last ones played. */
+export function shelf(games: Game[], playing: Running[], count = 5): Game[] {
   const on = new Set(playing.map((p) => p.id));
-  return games.filter((g) => g.lastPlayed > 0 && !on.has(g.id)).sort(byRecent([])).slice(0, count);
+  return games.filter((g) => g.lastPlayed > 0 || on.has(g.id)).sort(byRecent(playing)).slice(0, count);
+}
+
+/** What the button that starts a game says. */
+export function playLabel(g: Game, state: State, starting = false): string {
+  if (state) return state === "running" ? "Running" : "Client open";
+  if (g.direct) return starting ? "Starting" : "Play";
+  return g.launcher ? `Open ${g.launcher}` : "Choose a launcher";
 }
 
 /** Session length such as 4:07 or 1:02:09. `since` is in Unix seconds, `now` in milliseconds. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { Game } from "../src/api.ts";
-import { byRecent, clock, live, toContinue, whileVisible } from "../src/now.ts";
+import { byRecent, clock, live, playLabel, shelf, whileVisible } from "../src/now.ts";
 
 const game = (id: string, lastPlayed: number) => ({ id, name: id, lastPlayed }) as Game;
 const games = [game("old", 100), game("never", 0), game("new", 300), game("mid", 200)];
@@ -15,9 +15,21 @@ test("a running game comes first with Recent", () => {
   assert.deepEqual(ids([...games].sort(byRecent(on("old", "never")))), ["old", "never", "new", "mid"]);
 });
 
-test("a running game isn't repeated in Continue playing", () => {
-  assert.deepEqual(ids(toContinue(games, [], 5)), ["new", "mid", "old"]);
-  assert.deepEqual(ids(toContinue(games, on("new"), 2)), ["mid", "old"]);
+test("the top shows running games, then the last ones played", () => {
+  assert.deepEqual(ids(shelf(games, [])), ["new", "mid", "old"]);
+  assert.deepEqual(ids(shelf(games, on("never"))), ["never", "new", "mid", "old"]);
+  assert.deepEqual(ids(shelf(games, on("old"), 2)), ["old", "new"]); // never listed twice
+  assert.deepEqual(shelf([], []), []);
+});
+
+test("the start button says what it does", () => {
+  const g = (direct: boolean, launcher: string) => ({ direct, launcher }) as Game;
+  assert.equal(playLabel(g(true, "Steam"), undefined), "Play");
+  assert.equal(playLabel(g(true, "Steam"), undefined, true), "Starting");
+  assert.equal(playLabel(g(false, "HoYoPlay"), undefined), "Open HoYoPlay");
+  assert.equal(playLabel(g(false, ""), undefined), "Choose a launcher");
+  assert.equal(playLabel(g(true, "Steam"), "running"), "Running");
+  assert.equal(playLabel(g(true, "Riot"), "client"), "Client open");
 });
 
 test("the banner lists running games in order and skips unknown ones", () => {

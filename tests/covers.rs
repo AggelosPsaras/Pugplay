@@ -31,7 +31,7 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                 (200, br#"{"data":[{"id":1,"name":"Minecraft Dungeons"},{"id":2,"name":"Minecraft"}]}"#.to_vec())
             } else if path.starts_with("/search/") {
                 (200, br#"{"data":[{"id":9,"name":"Something Else"}]}"#.to_vec())
-            } else if path.starts_with("/grids/game/2") {
+            } else if ["/grids/game/2", "/heroes/game/2", "/logos/game/2"].iter().any(|p| path.starts_with(p)) {
                 (200, format!(r#"{{"data":[{{"url":"https://evil.example/x.png"}},{{"url":"{b}/img/a.png","thumb":"{b}/img/a-small.png"}},{{"url":"{b}/img/b.png"}}]}}"#).into_bytes())
             } else {
                 (404, b"{}".to_vec())
@@ -54,6 +54,10 @@ fn finds_steam_files_then_asks_online() {
     std::fs::write(cache.join("1/header.jpg"), JPG).unwrap();
     std::fs::write(cache.join("2/abc/library_capsule.jpg"), JPG).unwrap();
     std::fs::write(cache.join("2/abc/library_header.jpg"), JPG).unwrap();
+
+    for f in ["1/library_hero.jpg", "1/logo.png", "2/abc/library_hero.jpg", "2/abc/logo.png"] {
+        std::fs::write(cache.join(f), if f.ends_with("png") { PNG } else { JPG }).unwrap();
+    }
 
     let game = |store: &str, key: &str, name: &str| Game::new(store, key, name, Detect::Folder(format!("C:\\{key}").into()));
     let mut store = Db::memory().unwrap();
@@ -85,9 +89,14 @@ fn finds_steam_files_then_asks_online() {
     for id in ["steam:1", "steam:2"] {
         let a = &store.art().unwrap()[id];
         assert_eq!((saved(&a.cover), saved(&a.banner)), (JPG.to_vec(), JPG.to_vec()));
+        let h = &store.heroes().unwrap()[id];
+        assert_eq!((saved(&h.art), saved(&h.logo)), (JPG.to_vec(), PNG.to_vec()));
     }
 
+    // Steam's large art is found even if the cover site can't be used.
+    store.set_hero("steam:1", &Default::default()).unwrap();
     assert_eq!(run(Some(at("bad", &base)), 1_800_000_000), Err(Error::BadKey));
+    assert_eq!(saved(&store.heroes().unwrap()["steam:1"].art), JPG);
     log.lock().unwrap().clear();
 
     let good = at("good", &base);
@@ -95,8 +104,14 @@ fn finds_steam_files_then_asks_online() {
     let art = store.art().unwrap();
     assert_eq!(saved(&art["minecraft:game"].cover), PNG);
     assert_eq!(art["riot:r"].cover, None, "an unrelated result must not be used");
+    let heroes = store.heroes().unwrap();
+    assert_eq!((saved(&heroes["minecraft:game"].art), saved(&heroes["minecraft:game"].logo)), (PNG.to_vec(), PNG.to_vec()));
+    assert_eq!((&heroes["riot:r"].art, &heroes["riot:r"].logo), (&None, &None));
     let seen = std::mem::take(&mut *log.lock().unwrap());
     let text = seen.join("\n");
+    let pictures = |s: &&String| ["/grids/", "/heroes/", "/logos/"].iter().any(|p| s.starts_with(p));
+    assert_eq!(seen.iter().filter(pictures).count(), 4, "{text}");
+    assert!(seen.iter().filter(pictures).all(|s| s.contains("nsfw=false&humor=false")), "{text}");
     assert_eq!(seen.iter().filter(|s| s.contains("autocomplete/Minecraft")).count(), 1, "{text}");
     assert!(seen.iter().filter(|s| s.starts_with("/img/")).all(|s| !s.contains("+key")), "{text}");
     assert!(text.contains("autocomplete/Unknown%20Thing +key"), "{text}");
@@ -125,6 +140,7 @@ fn finds_steam_files_then_asks_online() {
     assert!(finder(Some(good), 1_900_000_001).refresh(find("steam:1")).unwrap());
     assert_eq!(cover("steam:1"), Some(("custom-mine.png".into(), true)));
     assert_eq!(std::fs::read_to_string(covers.join("custom-mine.png")).unwrap(), "mine");
+    assert_eq!(saved(&store.heroes().unwrap()["steam:1"].art), JPG, "a refresh keeps the large art");
     store.set_cover("steam:1", None, true).unwrap();
     let after = cover("steam:1").unwrap();
     assert!(!after.1 && covers.join(&after.0).is_file());

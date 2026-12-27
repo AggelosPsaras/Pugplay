@@ -1,20 +1,23 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ago, api, coverUrl, duration, isMinecraft, plain, sizeText, type Game, type Running, type Status } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { api, isMinecraft, plain, type Game, type Running, type Status } from "./api";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
+import { Card } from "./Card";
 import { GamePage } from "./GamePage";
+import { Hero } from "./Hero";
 import { Plus, Search, Sliders } from "./Icons";
-import { byRecent, live, toContinue, type State } from "./now";
-import { NowPlaying } from "./NowPlaying";
+import { Logo } from "./Logo";
+import { byRecent, live, playLabel, shelf, type State } from "./now";
 import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
+import { whenVisible } from "./visible";
 import pug from "./pug.svg";
 
 type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
-const SORTS: [Sort, string][] = [["recent", "Recent"], ["played", "Most played"], ["name", "Name"], ["size", "Size"]];
-const RECENT = 5;
+const SORTS: [Sort, string][] = [["name", "Name"], ["recent", "Recent"], ["played", "Most played"], ["size", "Size"]];
+const COVER = { min: 110, max: 270, normal: 160 };
 const NOTHING: Running[] = [];
 
 const byName = (a: Game, b: Game) => a.name.localeCompare(b.name);
@@ -29,17 +32,22 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [query, setQuery] = useState("");
   const [store, setStore] = useState("");
-  const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("sort") as Sort) || "recent");
+  const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("gridSort") as Sort) || "name");
+  const [names, setNames] = useState(() => localStorage.getItem("showNames") === "1");
+  const [cover, setCover] = useState(() => Number(localStorage.getItem("coverSize")) || COVER.normal);
   const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [page, setPage] = useState<"library" | "storage">("library");
+  // A recent game picked to show large, instead of the running or last one.
+  const [picked, setPicked] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   // Set while choosing a Minecraft launcher; `start` opens it afterwards.
   const [choosing, setChoosing] = useState<{ game: Game; start: boolean } | null>(null);
   const [coverFor, setCoverFor] = useState<Game | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const starting = useRef(new Map<string, number>());
+  const [justStarted, setJustStarted] = useState<string | null>(null);
 
   const fail = useCallback((e: unknown) => setToast({ text: String(e), bad: true }), []);
   const load = useCallback(() => api.library().then(setGames, fail), [fail]);
@@ -47,26 +55,29 @@ export default function App() {
   const closePage = useCallback(() => setOpenId(null), []);
 
   useEffect(() => {
+    // News can come many at a time, and waits while the window is hidden.
+    let soon = 0;
+    let stop = () => {};
+    const later = () => {
+      soon ||= window.setTimeout(() => {
+        soon = 0;
+        stop();
+        stop = whenVisible(load);
+      }, 250);
+    };
     load();
     // Anything installed since the last scan.
     api.rescan().then(load).then(() => api.findCovers(true)).catch(fail);
     api.status().then(setStatus, fail);
     const off = listen<Status>("status", (e) => {
       setStatus(e.payload);
-      load();
+      later();
     });
-    // Covers can arrive many at a time.
-    let soon = 0;
-    const later = () => {
-      soon ||= window.setTimeout(() => {
-        soon = 0;
-        load();
-      }, 250);
-    };
     const arriving = [listen("covers", later), listen("sizes", later)];
     addEventListener("focus", load);
     return () => {
       clearTimeout(soon);
+      stop();
       for (const a of arriving) a.then((f) => f());
       off.then((f) => f());
       removeEventListener("focus", load);
@@ -119,7 +130,11 @@ export default function App() {
       .filter((g) => (!filter || g.store === filter) && plain(g.name).includes(q))
       .sort(sort === "recent" ? byRecent(playing) : ORDER[sort]);
   }, [all, query, filter, sort, playing]);
-  const recent = useMemo(() => toContinue(all, playing, RECENT), [all, playing]);
+  const recent = useMemo(() => shelf(all, playing), [all, playing]);
+  // A game starting or stopping takes over again.
+  const front = playing.map((p) => p.id).join();
+  useEffect(() => setPicked(null), [front]);
+  const featured = recent.find((g) => g.id === picked) ?? recent[0];
   // Gone from the list means ignored or uninstalled, which also closes its page.
   const opened = all.find((g) => g.id === openId);
   const browsing = !query && !filter;
@@ -129,6 +144,8 @@ export default function App() {
     const now = Date.now();
     if (now - (starting.current.get(g.id) ?? 0) < 4000) return;
     starting.current.set(g.id, now);
+    setJustStarted(g.id);
+    setTimeout(() => setJustStarted((id) => (id === g.id ? null : id)), 4000);
     api.play(g.id).then(
       ({ launcher, choose }) => {
         if (choose) {
@@ -193,29 +210,19 @@ export default function App() {
     return items;
   }
 
-  const card = (g: Game, wide = false) => (
-    <Card
-      key={g.id}
-      game={g}
-      wide={wide}
-      bySize={sort === "size" && !wide}
-      state={stateOf(g)}
-      onOpen={() => setOpenId(g.id)}
-      onMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const r = e.currentTarget.getBoundingClientRect();
-        // The menu key reports no useful position.
-        const mouse = e.clientX > 0 && e.button === 2;
-        setMenu({ x: mouse ? e.clientX : r.left + 16, y: mouse ? e.clientY : r.top + 16, game: g });
-      }}
-    />
-  );
+  function openMenu(e: MouseEvent<HTMLElement>, g: Game) {
+    e.preventDefault();
+    e.stopPropagation();
+    const r = e.currentTarget.getBoundingClientRect();
+    // The menu key reports no useful position.
+    const mouse = e.clientX > 0 && e.button === 2;
+    setMenu({ x: mouse ? e.clientX : r.left + 16, y: mouse ? e.clientY : r.top + 16, game: g });
+  }
 
   return (
     <>
       <header className="top">
-        <div className="brand"><img src={pug} alt="" /><span>PugPlay</span></div>
+        <div className="brand"><Logo awake={playing.length > 0} /><span>PugPlay</span></div>
         <nav>
           {(["library", "storage"] as const).map((p) => (
             <button
@@ -260,12 +267,18 @@ export default function App() {
         </main>
       )}
       <main inert={!!opened} hidden={page !== "library"}>
-        {browsing && now.length > 0 && <NowPlaying games={now} onOpen={(g) => setOpenId(g.id)} />}
-        {browsing && recent.length > 0 && (
-          <section>
-            <h1>Continue playing</h1>
-            <div className="recent">{recent.map((g) => card(g, true))}</div>
-          </section>
+        {browsing && featured && (
+          <Hero
+            games={recent}
+            featured={featured}
+            stateOf={stateOf}
+            sinceOf={(g) => now.find((l) => l.game.id === g.id)?.since}
+            starting={justStarted === featured.id}
+            onFeature={(g) => setPicked(g.id)}
+            onOpen={(g) => setOpenId(g.id)}
+            onPlay={play}
+            onMenu={openMenu}
+          />
         )}
 
         <section>
@@ -276,20 +289,47 @@ export default function App() {
                 <button key={s} aria-pressed={filter === s} onClick={() => setStore(s)}>{s} <i>{n}</i></button>
               ))}
             </div>
+            <label className="scale">
+              Cover size
+              <input
+                type="range"
+                min={COVER.min}
+                max={COVER.max}
+                step={10}
+                value={cover}
+                onChange={(e) => {
+                  setCover(Number(e.target.value));
+                  localStorage.setItem("coverSize", e.target.value);
+                }}
+              />
+            </label>
             <label className="sort">
               Sort by
               <select
                 value={sort}
                 onChange={(e) => {
                   setSort(e.target.value as Sort);
-                  localStorage.setItem("sort", e.target.value);
+                  localStorage.setItem("gridSort", e.target.value);
                 }}
               >
                 {SORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
               </select>
             </label>
           </div>
-          <div className="grid">{shown.map((g) => card(g))}</div>
+          <div className="grid" style={{ "--cover": `${cover}px` } as CSSProperties}>
+            {shown.map((g) => (
+              <Card
+                key={g.id}
+                game={g}
+                named={names}
+                bySize={sort === "size"}
+                state={stateOf(g)}
+                onOpen={() => setOpenId(g.id)}
+                onPlay={() => play(g)}
+                onMenu={(e) => openMenu(e, g)}
+              />
+            ))}
+          </div>
           {games && shown.length === 0 && (
             <div className="empty">
               <img src={pug} alt="" />
@@ -315,7 +355,7 @@ export default function App() {
 
       {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={[
         // Already open, so there is nothing to start.
-        ...(stateOf(menu.game) ? [] : [{ label: menu.game.direct ? "Play" : "Open launcher", run: () => play(menu.game) }]),
+        ...(stateOf(menu.game) ? [] : [{ label: playLabel(menu.game, undefined), run: () => play(menu.game) }]),
         ...actionsFor(menu.game),
       ]} onClose={closeMenu} />}
       {dialog === "add" && (
@@ -353,7 +393,13 @@ export default function App() {
           }}
         />
       )}
-      {dialog === "settings" && <Settings onClose={() => setDialog(null)} onChanged={load} onError={fail} />}
+      {dialog === "settings" && <Settings
+        names={names}
+        onNames={(on) => {
+          setNames(on);
+          localStorage.setItem("showNames", on ? "1" : "0");
+        }}
+        onClose={() => setDialog(null)} onChanged={load} onError={fail} />}
       <div className="toasts" role="status">
         {toast && (
           <div className={toast.bad ? "toast bad" : "toast"}>
@@ -373,39 +419,4 @@ function Tracking({ status, game }: { status: Status | null; game?: string }) {
     return <p className="tracking off" title="PugPlay takes over when it stops">Another copy is tracking</p>;
   }
   return <p className={game ? "tracking game-on" : "tracking"} title={game}>{game ? `Playing ${game}` : "Tracking"}</p>;
-}
-
-function Card({ game: g, wide, bySize, state, onOpen, onMenu }: {
-  game: Game;
-  wide: boolean;
-  bySize: boolean;
-  state: State;
-  onOpen: () => void;
-  onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
-}) {
-  const name = g.name;
-  // The player's own cover always comes first, even cropped to a wide tile.
-  const art = wide && !g.customCover ? (g.banner ?? g.cover) : g.cover;
-  return (
-    <button
-      className={`card${wide ? " wide" : ""}${art ? " art" : ""}`}
-      title={g.name}
-      onClick={onOpen}
-      onContextMenu={onMenu}
-    >
-      <span className="face">
-        {art ? (
-          <img src={coverUrl(art)} alt="" loading="lazy" decoding="async" draggable={false} />
-        ) : (
-          <span className={name.length > 26 ? "name long" : "name"}>{name}</span>
-        )}
-        {state && <span className={`now ${state}`}>{state === "running" ? "Running" : "Client open"}</span>}
-      </span>
-      <span className="info">
-        {art && <b>{name}</b>}
-        <small>{wide ? `${g.store}, ${ago(g.lastPlayed).toLowerCase()}` : g.store}</small>
-        <small>{bySize ? (g.sizeState === "ask" ? "Unknown" : sizeText(g)) : duration(g.played)}</small>
-      </span>
-    </button>
-  );
 }

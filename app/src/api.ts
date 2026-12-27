@@ -11,6 +11,8 @@ export type Game = {
   hasFolder: boolean;
   cover: string | null;
   banner: string | null;
+  hero: string | null;
+  logo: string | null;
   customCover: boolean;
   size: number | null;
   sizeState: "known" | "calculating" | "unknown" | "ask";
@@ -72,24 +74,7 @@ export function bytes(n: number): string {
 export const sizeText = (g: Game) =>
   g.size !== null ? bytes(g.size) : g.sizeState === "calculating" ? "Calculating..." : "Unknown";
 
-export function duration(secs: number): string {
-  const m = Math.floor(secs / 60);
-  if (m < 1) return "None recorded";
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return h < 10 && m % 60 ? `${h} h ${m % 60} min` : `${h.toLocaleString()} h`;
-}
-
-export function ago(unix: number): string {
-  if (!unix) return "";
-  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const then = new Date(unix * 1000);
-  const days = Math.round((day(new Date()) - day(then)) / 86_400_000);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  if (days < 30) return `${days} days ago`;
-  return then.toLocaleDateString(undefined, { month: "short", year: "numeric" });
-}
+export { ago, duration } from "./time";
 
 /** Text without accents or symbols, so "nino kuni" and "yugioh" find their games. */
 export const plain = (s: string) =>

@@ -4,7 +4,7 @@
 //! Pictures found here go in the `art` table. Custom covers live in `covers`,
 //! which nothing in this file writes to, so they can't be overwritten.
 
-use crate::db::{Art, Db};
+use crate::db::{Art, Db, Hero};
 use crate::model::Game;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -27,15 +27,18 @@ pub fn image_ext(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Steam's tall cover and wide banner. Newer ones sit in a folder with a random name.
-pub fn steam_files(steam: &Path, appid: &str) -> (Option<PathBuf>, Option<PathBuf>) {
+/// One of Steam's own pictures. Newer ones sit in a folder with a random name.
+pub fn steam_file(steam: &Path, appid: &str, shape: Shape) -> Option<PathBuf> {
+    let names: &[&str] = match shape {
+        Shape::Cover => &["library_600x900.jpg", "library_capsule.jpg"],
+        Shape::Banner => &["header.jpg", "library_header.jpg"],
+        Shape::Hero => &["library_hero.jpg"],
+        Shape::Logo => &["logo.png"],
+    };
     let dir = steam.join("appcache/librarycache").join(appid);
     let mut dirs = vec![dir.clone()];
     dirs.extend(fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()));
-    let find = |names: &[&str]| {
-        names.iter().find_map(|n| dirs.iter().map(|d| d.join(n)).find(|p| p.is_file()))
-    };
-    (find(&["library_600x900.jpg", "library_capsule.jpg"]), find(&["header.jpg", "library_header.jpg"]))
+    names.iter().find_map(|n| dirs.iter().map(|d| d.join(n)).find(|p| p.is_file()))
 }
 
 #[derive(Debug, PartialEq)]
@@ -58,8 +61,12 @@ impl std::fmt::Display for Error {
 pub enum Shape {
     /// 2:3, for the library.
     Cover,
-    /// Wide, for "Continue playing".
+    /// Wide, for thumbnails.
     Banner,
+    /// Very wide, without the game's name, for the top of the library.
+    Hero,
+    /// The game's name as a see-through picture.
+    Logo,
 }
 
 /// The game to find pictures for.
@@ -161,11 +168,13 @@ impl CoverProvider for SteamGridDb {
                 None => return Ok(vec![]),
             },
         };
-        let sizes = match shape {
-            Shape::Cover => "600x900",
-            Shape::Banner => "460x215,920x430",
+        let (kind, only) = match shape {
+            Shape::Cover => ("grids", "dimensions=600x900&"),
+            Shape::Banner => ("grids", "dimensions=460x215,920x430&"),
+            Shape::Hero => ("heroes", "dimensions=1920x620&"),
+            Shape::Logo => ("logos", "mimes=image/png&"),
         };
-        let list = self.get(&format!("/grids/{of}?dimensions={sizes}&types=static&nsfw=false&humor=false"))?;
+        let list = self.get(&format!("/{kind}/{of}?{only}types=static&nsfw=false&humor=false"))?;
         Ok(list
             .iter()
             .filter_map(|v| {
@@ -235,16 +244,20 @@ pub struct Finder<'a> {
 impl Finder<'_> {
     /// Saves under a new name each time, so the window never shows an old picture.
     fn save(&self, id: &str, shape: Shape, data: &[u8]) -> Option<String> {
-        let kind = if shape == Shape::Cover { "tall" } else { "wide" };
-        let name = format!("art-{}-{kind}-{}.{}", safe_name(id), self.now, image_ext(data)?);
+        let (start, kind) = match shape {
+            Shape::Cover => ("art", "tall"),
+            Shape::Banner => ("art", "wide"),
+            Shape::Hero => ("hero", "art"),
+            Shape::Logo => ("hero", "logo"),
+        };
+        let name = format!("{start}-{}-{kind}-{}.{}", safe_name(id), self.now, image_ext(data)?);
         fs::write(self.dir.join(&name), data).ok()?;
         Some(name)
     }
 
     fn from_steam(&self, g: &Game, shape: Shape) -> Option<String> {
-        let (cover, banner) = steam_files(self.steam?, g.id.strip_prefix("steam:")?);
-        let file = if shape == Shape::Cover { cover } else { banner };
-        self.save(&g.id, shape, &fs::read(file?).ok()?)
+        let file = steam_file(self.steam?, g.id.strip_prefix("steam:")?, shape)?;
+        self.save(&g.id, shape, &fs::read(file).ok()?)
     }
 
     fn from_online(&self, g: &Game, shape: Shape) -> Result<Option<String>, Error> {
@@ -273,7 +286,7 @@ impl Finder<'_> {
         });
         let there = |f: &Option<String>| f.clone().filter(|f| self.dir.join(f).is_file());
         let mut todo = vec![];
-        for g in games {
+        for g in games.clone() {
             let old: Art = known.remove(&g.id).unwrap_or_default();
             let art = Art {
                 cover: there(&old.cover).or_else(|| self.from_steam(&g, Shape::Cover)),
@@ -288,7 +301,10 @@ impl Finder<'_> {
                 todo.push((g, art));
             }
         }
-        if self.online.is_some() {
+        let online = || -> Result<(), Error> {
+            if self.online.is_none() {
+                return Ok(());
+            }
             for (g, mut art) in todo {
                 if art.cover.is_none() {
                     art.cover = self.from_online(&g, Shape::Cover)?;
@@ -300,8 +316,49 @@ impl Finder<'_> {
                 self.store(&g.id, &art);
                 changed();
             }
-        }
+            Ok(())
+        };
+        let covers = online();
+        // Last, so every cover is there first. Steam's files don't need the internet.
+        let heroes = self.find_heroes(games, changed);
         self.sweep();
+        covers.and(heroes)
+    }
+
+    fn find_heroes(&self, games: Vec<Game>, changed: &dyn Fn()) -> Result<(), Error> {
+        let mut known = HashMap::new();
+        (self.db)(&mut |d| known = d.heroes().unwrap_or_default());
+        let there = |f: &Option<String>| f.clone().filter(|f| self.dir.join(f).is_file());
+        let mut todo = vec![];
+        for g in games {
+            let old: Hero = known.remove(&g.id).unwrap_or_default();
+            let hero = Hero {
+                art: there(&old.art).or_else(|| self.from_steam(&g, Shape::Hero)),
+                logo: there(&old.logo).or_else(|| self.from_steam(&g, Shape::Logo)),
+                checked: old.checked,
+            };
+            if hero != old {
+                self.store_hero(&g.id, &hero);
+                changed();
+            }
+            if (hero.art.is_none() || hero.logo.is_none()) && self.now - hero.checked > RETRY {
+                todo.push((g, hero));
+            }
+        }
+        if self.online.is_none() {
+            return Ok(());
+        }
+        for (g, mut hero) in todo {
+            if hero.art.is_none() {
+                hero.art = self.from_online(&g, Shape::Hero)?;
+            }
+            if hero.logo.is_none() {
+                hero.logo = self.from_online(&g, Shape::Logo)?;
+            }
+            hero.checked = self.now;
+            self.store_hero(&g.id, &hero);
+            changed();
+        }
         Ok(())
     }
 
@@ -314,6 +371,10 @@ impl Finder<'_> {
         };
         let art = Art { cover: find(Shape::Cover)?, banner: find(Shape::Banner)?, checked: self.now };
         self.store(&g.id, &art);
+        // The large art is extra: keep the old one if it can't be fetched now.
+        if let (Ok(art), Ok(logo)) = (find(Shape::Hero), find(Shape::Logo)) {
+            self.store_hero(&g.id, &Hero { art, logo, checked: self.now });
+        }
         self.sweep();
         Ok(art.cover.is_some())
     }
@@ -322,14 +383,22 @@ impl Finder<'_> {
         (self.db)(&mut |d| drop(d.set_art(id, art)));
     }
 
+    fn store_hero(&self, id: &str, hero: &Hero) {
+        (self.db)(&mut |d| drop(d.set_hero(id, hero)));
+    }
+
     /// Deletes found pictures no game uses any more. Custom covers have other names.
     fn sweep(&self) {
         let mut used: Option<HashSet<String>> = None;
-        (self.db)(&mut |d| used = d.art().ok().map(|a| a.into_values().flat_map(|a| [a.cover, a.banner]).flatten().collect()));
+        (self.db)(&mut |d| {
+            let (Ok(art), Ok(heroes)) = (d.art(), d.heroes()) else { return };
+            let art = art.into_values().flat_map(|a| [a.cover, a.banner]);
+            used = Some(art.chain(heroes.into_values().flat_map(|h| [h.art, h.logo])).flatten().collect());
+        });
         let Some(used) = used else { return };
         for e in fs::read_dir(self.dir).into_iter().flatten().flatten() {
             let f = e.file_name().to_string_lossy().into_owned();
-            if ["art-", "grid-", "steam-"].iter().any(|p| f.starts_with(p)) && !used.contains(&f) {
+            if ["art-", "hero-", "grid-", "steam-"].iter().any(|p| f.starts_with(p)) && !used.contains(&f) {
                 let _ = fs::remove_file(e.path());
             }
         }

@@ -46,7 +46,7 @@ export function Storage({ games, onOpen, onError }: {
                 <b>{g.name}</b>
                 <span className="meter"><i style={{ width: `${(g.size! / biggest) * 100}%` }} /></span>
               </span>
-              <span className="when">{g.lastPlayed ? ago(g.lastPlayed) : "Not recorded yet"}</span>
+              <span className="when">{ago(g.lastPlayed)}</span>
               <span className="size">
                 {bytes(g.size!)}
                 {isMinecraft(g) && <small>includes worlds and modpacks</small>}

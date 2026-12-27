@@ -4,9 +4,9 @@ Finds the games installed by every launcher on a Windows PC and tracks playtime 
 
 ## Desktop app
 
-`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. A running game appears at the top with a session timer, which only updates while the window is visible. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
+`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. The top of the library shows the running game with a session timer, or the last one you played with a Play button; its art also tints the page. Hover over a cover for its details. Show names is in Settings. The timer and animations stop while the window is hidden, and animations stay off if Windows has them off. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
 
-Covers come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent. Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
+Covers, large art and logos come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent. Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
 
 Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
 
