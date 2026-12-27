@@ -90,6 +90,8 @@ section + section { margin-top: 36px; }
 .line { position: absolute; inset: auto 0 0; height: 3px; background: var(--fawn); transform-origin: left; animation: fill var(--every) linear both; }
 .line.paused { animation-play-state: paused; }
 .shelf img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shelf .behind { position: absolute; inset: 0; filter: blur(10px) brightness(.7); transform: scale(1.25); }
+.shelf .whole { position: relative; object-fit: contain; }
 .shelf span { position: absolute; inset: 8px 10px; overflow: hidden; font: 650 14px/1.1 var(--display); }
 .shelf .now { top: 6px; left: 6px; font-style: normal; font-size: 11px; }
 

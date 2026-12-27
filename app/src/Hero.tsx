@@ -38,6 +38,18 @@ function picture(file: string | null): Promise<Picture | null> {
 // Without large art, a blurred cover still gives the right mood.
 const artOf = (g: Game) => g.hero ?? (g.customCover ? g.cover : (g.banner ?? g.cover));
 
+/** A wide thumbnail. Covers are tall, so one is only used whole, and never cropped to fit. */
+function Thumb({ game: g }: { game: Game }) {
+  if (g.banner) return <img src={coverUrl(g.banner)} alt="" decoding="async" draggable={false} />;
+  if (!g.cover) return <span>{g.name}</span>;
+  return (
+    <>
+      <img className="behind" src={coverUrl(g.cover)} alt="" decoding="async" draggable={false} />
+      <img className="whole" src={coverUrl(g.cover)} alt="" decoding="async" draggable={false} />
+    </>
+  );
+}
+
 /** One game's art, logo and colour, all ready to show. */
 type View = { id: string; n: number; files: string; art: Picture | null; soft: boolean; logo: Picture | null };
 
@@ -206,11 +218,10 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
       </div>
       <div className="shelf">
         {games.map((o) => {
-          const art = o.customCover ? o.cover : (o.banner ?? o.cover);
           const active = o.id === g.id;
           return (
             <button key={o.id} title={o.name} aria-label={`Show ${o.name}`} aria-pressed={active} onClick={() => onFeature(o)} onContextMenu={(e) => onMenu(e, o)}>
-              {art ? <img src={coverUrl(art)} alt="" decoding="async" draggable={false} /> : <span>{o.name}</span>}
+              <Thumb game={o} />
               {stateOf(o) === "running" && <i className="now running">Running</i>}
               {active && going !== "off" && (
                 <i key={view?.n} className={`line ${going}`} onAnimationEnd={() => onNext(nextAfter(games.map((x) => x.id), g.id))} />
