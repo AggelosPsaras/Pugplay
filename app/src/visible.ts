@@ -22,6 +22,16 @@ export const shown: Window = {
   },
 };
 
+/** Whether Windows has animations turned off. */
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+export const calm = {
+  now: () => still.matches,
+  onChange: (f: () => void) => {
+    still.addEventListener("change", f);
+    return () => still.removeEventListener("change", f);
+  },
+};
+
 /** Runs `f` now, or once when the window can be seen again. */
 export function whenVisible(f: () => void): () => void {
   if (visible) {

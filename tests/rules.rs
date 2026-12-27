@@ -473,3 +473,22 @@ fn session_timer_continues_after_a_restart() {
     // Much later is a new session.
     assert_eq!(db.session_open(&g.id, t0 + 5000).unwrap(), 0);
 }
+
+#[test]
+fn favorites_are_kept() {
+    let mut db = Db::memory().unwrap();
+    let game = |n: &str| Game::new("Steam", n, n, Detect::Folder(format!("C:\\{n}").into()));
+    db.save_scan(&[game("a"), game("b")]).unwrap();
+    let favorites = |db: &Db| db.library().unwrap().into_iter().filter(|e| e.favorite).map(|e| e.game.name).collect::<Vec<_>>();
+    assert!(favorites(&db).is_empty());
+    db.set_favorite("steam:a", true).unwrap();
+    db.set_favorite("steam:a", true).unwrap();
+    assert_eq!(favorites(&db), ["a"]);
+    // Uninstalled and installed again, it is still a favorite.
+    db.save_scan(&[game("b")]).unwrap();
+    assert!(favorites(&db).is_empty());
+    db.save_scan(&[game("a"), game("b")]).unwrap();
+    assert_eq!(favorites(&db), ["a"]);
+    db.set_favorite("steam:a", false).unwrap();
+    assert!(favorites(&db).is_empty());
+}

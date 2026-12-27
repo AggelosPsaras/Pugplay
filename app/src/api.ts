@@ -14,6 +14,7 @@ export type Game = {
   hero: string | null;
   logo: string | null;
   customCover: boolean;
+  favorite: boolean;
   size: number | null;
   sizeState: "known" | "calculating" | "unknown" | "ask";
 };
@@ -40,6 +41,7 @@ export const api = {
   openFolder: (id: string) => invoke<void>("open_folder", { id }),
   setCover: (id: string, file: string) => invoke<void>("set_cover", { id, file }),
   clearCover: (id: string) => invoke<void>("clear_cover", { id }),
+  setFavorite: (id: string, on: boolean) => invoke<void>("set_favorite", { id, on }),
   refreshSize: (id: string) => invoke<void>("refresh_size", { id }),
   chooseFolder: (id: string, folder: string) => invoke<void>("choose_folder", { id, folder }),
   storage: () => invoke<[total: number, drives: Drive[]]>("storage"),

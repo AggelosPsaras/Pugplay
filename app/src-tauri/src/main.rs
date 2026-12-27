@@ -121,6 +121,7 @@ fn main() {
             commands::set_minecraft_launcher,
             commands::add_game,
             commands::set_ignored,
+            commands::set_favorite,
             commands::ignored,
             commands::open_folder,
             commands::set_cover,

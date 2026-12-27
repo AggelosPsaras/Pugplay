@@ -56,25 +56,39 @@ section + section { margin-top: 36px; }
 /* The main colour of the art fills the page, always equally dark. */
 @property --tint { syntax: "<color>"; inherits: true; initial-value: #12100f; }
 
-.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 40px; height: clamp(290px, 56vh, 640px); margin: -10px -32px 0; padding: 0 32px 30px; }
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 40px; height: clamp(320px, 56vh, 640px); margin: -10px -32px 0; padding: 0 32px 30px; }
 .scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; clip-path: inset(0 0 4px); mask: linear-gradient(#0000, #000 70px, #000 45%, #0000 98%), linear-gradient(90deg, #0000, #0003 32%, #000 72%, #000 94%, #0000 99.5%); mask-composite: intersect; }
-.scene img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% 25%; animation: appear .4s ease-out; }
+.scene img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 60% 25%; animation: appear var(--fade) ease-in-out; }
 .scene .soft { filter: blur(28px) saturate(.8); transform: scale(1.12); }
 @keyframes appear { from { opacity: 0; } }
-.lead { position: relative; min-width: 0; animation: appear .25s ease-out; }
-.lead h1 { margin: 0; font-size: clamp(32px, 5vw, 68px); line-height: 1; letter-spacing: -.045em; text-wrap: balance; }
-.lead h1 button { max-width: 100%; overflow-wrap: break-word; }
-.lead h1 img { display: block; max-width: min(440px, 100%); max-height: clamp(76px, 20vh, 190px); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 14px #0009); }
+/* Text goes before the next comes, so the two are never mixed up. */
+@keyframes leave { from { opacity: 1; } 50% { opacity: 0; } }
+@keyframes follow { 0%, 45% { opacity: 0; } }
+@keyframes fill { from { transform: scaleX(0); } }
+.lead { position: relative; min-width: 0; --mark: clamp(84px, 20vh, 190px); }
+/* The same height for every game, so nothing below it moves. */
+.about-game { position: relative; height: calc(var(--mark) + 42px); }
+.about-game > div { position: absolute; inset: 0; animation: follow var(--fade) ease-out; }
+.about-game > .gone { opacity: 0; animation-name: leave; }
+.lead h1 { display: flex; align-items: flex-end; height: var(--mark); margin: 0; font-size: clamp(32px, 5vw, 68px); line-height: 1; letter-spacing: -.045em; text-wrap: balance; }
+.lead h1.long { font-size: clamp(25px, 3.4vw, 48px); }
+.lead h1 button { max-width: 100%; max-height: 100%; overflow-wrap: break-word; }
+.lead h1 img { display: block; max-width: min(440px, 100%); max-height: var(--mark); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 14px #0009); }
 .lead h1 .dark { filter: drop-shadow(0 0 1px #fffc) drop-shadow(0 0 1px #fff9) drop-shadow(0 0 12px #fff4); }
-.facts { display: flex; flex-wrap: wrap; gap: 4px 26px; margin-top: 18px; font-size: 15px; }
+.facts { display: flex; gap: 26px; height: 24px; margin-top: 18px; font-size: 15px; white-space: nowrap; }
 .facts b { font-weight: 650; }
-.lead .start { margin-top: 20px; flex-wrap: wrap; }
-.session { display: flex; align-items: baseline; gap: 12px; margin-top: 14px; font-size: 15px; }
+.lead .start { height: 68px; margin-top: 8px; }
+.lead .start .play { white-space: nowrap; }
+.session { display: flex; align-items: baseline; gap: 12px; font-size: 15px; }
 .timer { font-variant-numeric: tabular-nums; }
 .session .timer { font: 700 clamp(40px, 6vw, 68px)/1 var(--display); letter-spacing: -.04em; color: var(--fawn); }
-.shelf { position: relative; display: grid; gap: 10px; width: clamp(104px, 13vw, 176px); }
-.shelf button { position: relative; aspect-ratio: 460 / 215; max-height: 12vh; width: 100%; border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 4px 16px #0006; transition: transform .16s ease-out; }
-.shelf button:hover { transform: translateX(-4px); }
+.shelf { position: relative; display: grid; gap: 8px; }
+.shelf button { position: relative; height: clamp(46px, 8.6vh, 82px); aspect-ratio: 460 / 215; border-radius: 7px; overflow: hidden; background: var(--raised); box-shadow: 0 4px 16px #0006; filter: brightness(.6); transition: filter .2s, transform .16s ease-out; }
+.shelf button:hover { filter: none; transform: translateX(-4px); }
+.shelf [aria-pressed="true"] { filter: none; outline: 2px solid #fffc; outline-offset: 2px; }
+.shelf :focus-visible { filter: none; outline-color: var(--fawn); outline-width: 3px; }
+.line { position: absolute; inset: auto 0 0; height: 3px; background: var(--fawn); transform-origin: left; animation: fill var(--every) linear both; }
+.line.paused { animation-play-state: paused; }
 .shelf img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .shelf span { position: absolute; inset: 8px 10px; overflow: hidden; font: 650 14px/1.1 var(--display); }
 .shelf .now { top: 6px; left: 6px; font-style: normal; font-size: 11px; }

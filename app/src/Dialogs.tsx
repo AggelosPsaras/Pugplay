@@ -219,9 +219,12 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
-export function Settings({ names, onNames, onClose, onChanged, onError }: {
+export function Settings({ names, onNames, rotate, noMotion, onRotate, onClose, onChanged, onError }: {
   names: boolean;
   onNames: (on: boolean) => void;
+  rotate: boolean;
+  noMotion: boolean;
+  onRotate: (on: boolean) => void;
   onClose: () => void;
   onChanged: () => void;
   onError: (e: unknown) => void;
@@ -259,6 +262,13 @@ export function Settings({ names, onNames, onClose, onChanged, onError }: {
           <small>Under each cover in the library</small>
         </span>
         <input type="checkbox" role="switch" checked={names} onChange={(e) => onNames(e.target.checked)} />
+      </label>
+      <label className="row">
+        <span>
+          Rotate the banner
+          <small>{noMotion ? "Off while Windows animations are off" : "Shows your 5 most recent games in turn"}</small>
+        </span>
+        <input type="checkbox" role="switch" disabled={noMotion} checked={rotate && !noMotion} onChange={(e) => onRotate(e.target.checked)} />
       </label>
       <div className="row">
         <span>

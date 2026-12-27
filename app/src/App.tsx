@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { api, isMinecraft, plain, type Game, type Running, type Status } from "./api";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
@@ -11,7 +11,7 @@ import { Logo } from "./Logo";
 import { byRecent, live, playLabel, shelf, type State } from "./now";
 import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
-import { whenVisible } from "./visible";
+import { calm, whenVisible } from "./visible";
 import pug from "./pug.svg";
 
 type Sort = "recent" | "played" | "name" | "size";
@@ -19,6 +19,8 @@ type Toast = { text: string; bad?: boolean; undo?: () => void };
 const SORTS: [Sort, string][] = [["name", "Name"], ["recent", "Recent"], ["played", "Most played"], ["size", "Size"]];
 const COVER = { min: 110, max: 270, normal: 160 };
 const NOTHING: Running[] = [];
+/** Stands beside the launchers as a filter. No launcher has this name. */
+const FAVORITES = "*favorites";
 
 const byName = (a: Game, b: Game) => a.name.localeCompare(b.name);
 const ORDER: Record<Exclude<Sort, "recent">, (a: Game, b: Game) => number> = {
@@ -39,7 +41,11 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [page, setPage] = useState<"library" | "storage">("library");
-  // A recent game picked to show large, instead of the running or last one.
+  const [rotate, setRotate] = useState(() => localStorage.getItem("rotate") !== "0");
+  const noMotion = useSyncExternalStore(calm.onChange, calm.now);
+  // Set by clicking a thumbnail, until the window is opened again.
+  const [stopped, setStopped] = useState(false);
+  // The recent game to show large, instead of the running or last one.
   const [picked, setPicked] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   // Set while choosing a Minecraft launcher; `start` opens it afterwards.
@@ -123,11 +129,12 @@ export default function App() {
     return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [all]);
   // The last game of a launcher can be ignored while it's the chosen filter.
-  const filter = stores.some(([s]) => s === store) ? store : "";
+  const filter = store === FAVORITES || stores.some(([s]) => s === store) ? store : "";
+  const favorites = all.filter((g) => g.favorite).length;
   const shown = useMemo(() => {
     const q = plain(query);
     return all
-      .filter((g) => (!filter || g.store === filter) && plain(g.name).includes(q))
+      .filter((g) => (!filter || (filter === FAVORITES ? g.favorite : g.store === filter)) && plain(g.name).includes(q))
       .sort(sort === "recent" ? byRecent(playing) : ORDER[sort]);
   }, [all, query, filter, sort, playing]);
   const recent = useMemo(() => shelf(all, playing), [all, playing]);
@@ -195,7 +202,15 @@ export default function App() {
   }
 
   function actionsFor(g: Game): MenuItem[] {
-    const items: MenuItem[] = [];
+    const items: MenuItem[] = [{
+      label: g.favorite ? "Remove from favorites" : "Add to favorites",
+      run: () => {
+        api.setFavorite(g.id, !g.favorite).then(() => {
+          setToast({ text: g.favorite ? `Removed ${g.name} from favorites` : `Added ${g.name} to favorites` });
+          return load();
+        }).catch(fail);
+      },
+    }];
     if (isMinecraft(g)) items.push({ label: "Change launcher", run: () => setChoosing({ game: g, start: false }) });
     if (g.hasFolder) items.push({ label: "Open install folder", run: () => void api.openFolder(g.id).catch(fail) });
     items.push({ label: "Set custom cover", run: () => setCoverFor(g) });
@@ -273,10 +288,20 @@ export default function App() {
             featured={featured}
             stateOf={stateOf}
             sinceOf={(g) => now.find((l) => l.game.id === g.id)?.since}
-            starting={justStarted === featured.id}
-            onFeature={(g) => setPicked(g.id)}
+            startingId={justStarted}
+            rotate={rotate && !noMotion}
+            stopped={stopped}
+            busy={!!(menu || dialog || choosing || coverFor || opened)}
+            onNext={setPicked}
+            onFeature={(g) => {
+              setPicked(g.id);
+              setStopped(true);
+            }}
             onOpen={(g) => setOpenId(g.id)}
-            onPlay={play}
+            onPlay={(g) => {
+              setPicked(g.id);
+              play(g);
+            }}
             onMenu={openMenu}
           />
         )}
@@ -285,6 +310,7 @@ export default function App() {
           <div className="bar">
             <div className="stores" role="group" aria-label="Launcher">
               <button aria-pressed={!filter} onClick={() => setStore("")}>All <i>{all.length}</i></button>
+              <button aria-pressed={filter === FAVORITES} onClick={() => setStore(FAVORITES)}>Favorites <i>{favorites}</i></button>
               {stores.map(([s, n]) => (
                 <button key={s} aria-pressed={filter === s} onClick={() => setStore(s)}>{s} <i>{n}</i></button>
               ))}
@@ -333,8 +359,8 @@ export default function App() {
           {games && shown.length === 0 && (
             <div className="empty">
               <img src={pug} alt="" />
-              <p>{all.length ? `Nothing here matches "${query}"` : "No games found yet"}</p>
-              <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>
+              <p>{filter === FAVORITES && !favorites ? "No favorites yet. Right-click a cover to add one." : all.length ? `Nothing here matches "${query}"` : "No games found yet"}</p>
+              {filter !== FAVORITES && <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>}
             </div>
           )}
         </section>
@@ -398,6 +424,12 @@ export default function App() {
         onNames={(on) => {
           setNames(on);
           localStorage.setItem("showNames", on ? "1" : "0");
+        }}
+        rotate={rotate}
+        noMotion={noMotion}
+        onRotate={(on) => {
+          setRotate(on);
+          localStorage.setItem("rotate", on ? "1" : "0");
         }}
         onClose={() => setDialog(null)} onChanged={load} onError={fail} />}
       <div className="toasts" role="status">

@@ -4,7 +4,7 @@ use crate::size::Count;
 use crate::tracker::Event;
 use chrono::{Local, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension, Result, TransactionBehavior};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Reopening a game (or restarting the tracker) this soon continues the session.
@@ -34,6 +34,7 @@ pub struct Entry {
     /// A wide picture, if one was found.
     pub banner: Option<String>,
     pub hero: Hero,
+    pub favorite: bool,
 }
 
 /// Large art for the top of the library, as file names in the covers folder.
@@ -227,6 +228,7 @@ impl Db {
                game_id TEXT PRIMARY KEY REFERENCES games(id), bytes INTEGER, version TEXT NOT NULL, at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS game_folders(game_id TEXT PRIMARY KEY REFERENCES games(id), path TEXT NOT NULL);
              -- Pictures found automatically. A custom cover goes before these.
+             CREATE TABLE IF NOT EXISTS favorites(game_id TEXT PRIMARY KEY REFERENCES games(id));
              CREATE TABLE IF NOT EXISTS heroes(
                game_id TEXT PRIMARY KEY REFERENCES games(id), art TEXT, logo TEXT, checked INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS art(
@@ -314,6 +316,8 @@ impl Db {
         }
         let mut art = self.art()?;
         let mut heroes = self.heroes()?;
+        let mut q = self.0.prepare("SELECT game_id FROM favorites")?;
+        let favorites = q.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<HashSet<_>>>()?;
         Ok(self
             .games()?
             .into_iter()
@@ -325,6 +329,7 @@ impl Db {
                     active,
                     cover: covers.remove(&game.id).or(art.cover.map(|f| (f, false))),
                     banner: art.banner,
+                    favorite: favorites.contains(&game.id),
                     hero: heroes.remove(&game.id).unwrap_or_default(),
                     game,
                 }
@@ -340,6 +345,11 @@ impl Db {
 
     pub fn set_art(&self, id: &str, a: &Art) -> Result<()> {
         self.0.execute("INSERT OR REPLACE INTO art VALUES(?1, ?2, ?3, ?4)", params![id, a.cover, a.banner, a.checked])?;
+        Ok(())
+    }
+
+    pub fn set_favorite(&self, id: &str, on: bool) -> Result<()> {
+        self.0.execute(if on { "INSERT OR IGNORE INTO favorites VALUES(?1)" } else { "DELETE FROM favorites WHERE game_id = ?1" }, [id])?;
         Ok(())
     }
 

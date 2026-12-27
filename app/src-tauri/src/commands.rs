@@ -48,6 +48,7 @@ pub struct Item {
     hero: Option<String>,
     logo: Option<String>,
     custom_cover: bool,
+    favorite: bool,
     /// Bytes on disk, once known.
     size: Option<i64>,
     /// "known", "calculating", "unknown" or "ask".
@@ -81,6 +82,7 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
                     e.game.store.clone()
                 },
                 has_folder: launchers::folder(&e.game).is_some(),
+                favorite: e.favorite,
                 custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
                 cover: e.cover.and_then(|c| file(c.0)),
                 banner: e.banner.and_then(file),
@@ -130,6 +132,12 @@ pub fn play(s: State<Store>, id: String) -> Res<Played> {
         Opened::Launcher(l) => Played { launcher: Some(l), choose: false },
         Opened::Choose => Played { launcher: None, choose: true },
     })
+}
+
+#[tauri::command(async)]
+pub fn set_favorite(s: State<Store>, id: String, on: bool) -> Res<()> {
+    let g = game(&s, &id)?;
+    s.db().set_favorite(&g.id, on).map_err(text)
 }
 
 /// Installed Minecraft launchers as (key, name), and the key of the one in use.
