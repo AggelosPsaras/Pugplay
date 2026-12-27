@@ -3,6 +3,11 @@
 use crate::minecraft::BEDROCK_EXE;
 use crate::model::{Detect, Game};
 
+/// League of Legends keeps its client open between matches, in the same folder.
+/// Only this program is a match.
+pub const LEAGUE: &str = "riot:league_of_legends.live";
+const LEAGUE_MATCH: &str = "league of legends.exe";
+
 pub struct Proc {
     pub pid: u32,
     pub name: String,
@@ -34,6 +39,17 @@ fn inside(path: &str, dir: &str) -> bool {
     !dir.is_empty() && path.strip_prefix(dir).map_or(false, |r| r.starts_with('\\'))
 }
 
+/// Whether this is League's client or a match. The client only shows as open;
+/// it never counts as playtime.
+pub fn league_open(p: &Proc, games: &[Game]) -> bool {
+    let exe = p.name.to_lowercase();
+    (exe == LEAGUE_MATCH || exe == "leagueclient.exe" || exe == "leagueclientux.exe")
+        && games.iter().any(|g| {
+            let d = norm(&g.detect.path().to_string_lossy());
+            g.id == LEAGUE && p.path.as_deref().map_or(true, |p| inside(&norm(p), &d))
+        })
+}
+
 /// The longest matching path wins, so nested folders resolve correctly.
 pub fn find<'a>(p: &Proc, games: &'a [Game]) -> Option<&'a Game> {
     let exe = p.name.to_lowercase();
@@ -45,6 +61,9 @@ pub fn find<'a>(p: &Proc, games: &'a [Game]) -> Option<&'a Game> {
             let hit = match &g.detect {
                 Detect::Exe(_) => path.as_deref() == Some(d.as_str()),
                 Detect::Minecraft(_) => p.minecraft || exe == BEDROCK_EXE,
+                Detect::Folder(_) if g.id == LEAGUE => {
+                    exe == LEAGUE_MATCH && path.as_ref().map_or(true, |p| inside(p, &d))
+                }
                 Detect::Folder(_) => match &path {
                     Some(p) => !is_helper(&exe) && inside(p, &d),
                     None => g.exe_names.contains(&exe),

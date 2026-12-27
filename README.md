@@ -50,6 +50,7 @@ Every five seconds PugPlay checks which programs are running and matches them to
 - **Played** is time with the game in front and recent input. Stretches of 10 minutes or more without input are left out.
 - **Open** is all the time the game was running.
 - Sessions under a minute are dropped.
+- League of Legends counts only during a match. While only its client is open, it shows "Client open" and can't be opened again. Each match is a session. If the game closes and opens again within 2 minutes, that is treated as a reconnect and continues the session; the time in between is not counted.
 - Keyboard, mouse and Xbox-compatible controllers count as input. PlayStation controllers count only through a tool that emulates an Xbox controller, such as Steam Input.
 
 PugPlay reads program paths. For Java programs it also checks whether the command line is Minecraft's, and keeps only the yes or no, because that line can hold a login token. Time in a Minecraft launcher doesn't count. PugPlay does not read or change game memory. Data stays in `%LOCALAPPDATA%\PugPlay\pugplay.db`.

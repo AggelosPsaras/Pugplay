@@ -1,5 +1,5 @@
 use pugplay::db::Db;
-use pugplay::matcher::{find, Proc};
+use pugplay::matcher::{find, league_open, Proc, LEAGUE};
 use pugplay::minecraft::{self, Launcher};
 use pugplay::model::{Detect, Game};
 use pugplay::runner::arrange;
@@ -348,6 +348,98 @@ fn old_minecraft_entries_become_one() {
     db.merge_minecraft().unwrap();
     let days = db.days(&pugplay::db::local_day(start)).unwrap();
     assert_eq!((days.len(), days.iter().map(|d| d.1).sum::<i64>()), (2, 86400));
+}
+
+#[test]
+fn only_league_matches_count() {
+    let game = |key: &str, dir: &str| Game::new("Riot", key, key, Detect::Folder(dir.into()));
+    let mut lol = game("league_of_legends.live", r"C:\Riot Games\League of Legends");
+    // Old databases still list the client as a name for the game.
+    lol.exe_names = vec!["league of legends.exe".into(), "leagueclientux.exe".into()];
+    assert_eq!(lol.id, LEAGUE);
+    let games = [lol, game("valorant.live", r"C:\Riot Games\VALORANT\live"), game("other", r"C:\Riot Games\Other")];
+    let hit = |name: &str, path: Option<&str>| find(&p(name, path, None), &games).map(|g| g.id.clone());
+    // Every program seen running in a real game, with its real path.
+    let dir = r"C:\Riot Games\League of Legends";
+    assert_eq!(hit("League of Legends.exe", Some(&format!(r"{dir}\Game\League of Legends.exe"))).as_deref(), Some(LEAGUE));
+    assert_eq!(hit("League of Legends.exe", None).as_deref(), Some(LEAGUE)); // path hidden
+    for exe in ["LeagueClient.exe", "LeagueClientUx.exe", "LeagueClientUxRender.exe", "LeagueCrashHandler64.exe", r"Game\LeagueCrashHandler64.exe"] {
+        let name = exe.rsplit('\\').next().unwrap();
+        assert_eq!(hit(name, Some(&format!(r"{dir}\{exe}"))), None, "{exe}");
+        assert_eq!(hit(name, None), None, "{exe}");
+    }
+    for exe in ["RiotClientServices.exe", "RiotClientCrashHandler.exe", r"RiotClientElectron\Riot Client.exe"] {
+        let name = exe.rsplit('\\').next().unwrap();
+        assert_eq!(hit(name, Some(&format!(r"C:\Riot Games\Riot Client\{exe}"))), None, "{exe}");
+    }
+    // The same name somewhere else isn't the game, and other games still match by folder.
+    assert_eq!(hit("League of Legends.exe", Some(r"C:\Other\League of Legends.exe")), None);
+    assert_eq!(hit("LeagueClient.exe", Some(r"C:\Riot Games\Other\LeagueClient.exe")).as_deref(), Some("riot:other"));
+}
+
+#[test]
+fn league_matches_are_sessions() {
+    // Runs matches given as (from, to) and returns (sessions, open, active) as saved.
+    let play = |matches: &[(i64, i64)]| {
+        let t0 = 1_800_000_000;
+        let mut db = Db::memory().unwrap();
+        db.save_scan(&[Game::new("Riot", "league_of_legends.live", "LoL", Detect::Folder("C:\\LoL".into()))]).unwrap();
+        let mut t = Tracker::default();
+        t.set_matches([LEAGUE.to_string()].into());
+        for now in (0..=matches.last().unwrap().1 + 300).step_by(5) {
+            let on = matches.iter().any(|m| (m.0..=m.1).contains(&now));
+            let ev = t.tick(&Snapshot {
+                now: t0 + now,
+                running: on.then(|| LEAGUE.to_string()).into_iter().collect(),
+                foreground: on.then(|| LEAGUE.to_string()),
+                idle_secs: 0,
+            });
+            db.apply(&ev).unwrap();
+        }
+        db.stats("").unwrap().first().map_or((0, 0, 0), |s| (s.sessions, s.open, s.active))
+    };
+    assert_eq!(play(&[(0, 1800)]), (1, 1800, 1800));
+    // Reconnected after 30 s, 90 s and exactly 2 min: one match, without the time away.
+    for gap in [30, 90, 120] {
+        assert_eq!(play(&[(0, 600), (600 + gap, 1200 + gap)]), (1, 1200, 1200), "{gap}");
+    }
+    // Longer than that: two matches.
+    for gap in [125, 180, 600] {
+        assert_eq!(play(&[(0, 600), (600 + gap, 1200 + gap)]), (2, 1200, 1200), "{gap}");
+    }
+    // A crash in the first minute doesn't lose that time.
+    assert_eq!(play(&[(0, 40), (130, 730)]), (1, 640, 640));
+    // The logged practice games: 196 s, a reconnect 2 s later, a new game after 24 s.
+    let (sessions, open, _) = play(&[(0, 196), (198, 220), (244, 314)]);
+    assert_eq!(sessions, 1);
+    assert!((275..=290).contains(&open), "{open}");
+}
+
+#[test]
+fn other_games_keep_their_timing() {
+    let mut t = Tracker::default();
+    t.set_matches([LEAGUE.to_string()].into());
+    let mut ev = sim(&mut t, 0, 600, true, true, |_| 0);
+    ev.extend(sim(&mut t, 605, 640, false, false, |_| 0));
+    ev.extend(sim(&mut t, 645, 1200, true, true, |_| 0));
+    assert_eq!((ends(&ev), sums(&ev).0), (0, 1200)); // a restart still counts as open
+    assert_eq!(ends(&sim(&mut t, 1205, 1265, false, false, |_| 0)), 1); // and still ends after a minute
+}
+
+#[test]
+fn league_client_shows_as_running_but_is_not_played() {
+    let dir = r"C:\Riot Games\League of Legends";
+    let games = [Game::new("Riot", "league_of_legends.live", "LoL", Detect::Folder(dir.into()))];
+    let open = |exe: &str, dir: &str| league_open(&p(exe, Some(&format!(r"{dir}\{exe}")), None), &games);
+    for exe in ["LeagueClient.exe", "LeagueClientUx.exe"] {
+        assert!(open(exe, dir), "{exe}");
+        assert!(find(&p(exe, Some(&format!(r"{dir}\{exe}")), None), &games).is_none(), "{exe}");
+    }
+    assert!(open("League of Legends.exe", &format!(r"{dir}\Game")));
+    assert!(!open("LeagueCrashHandler64.exe", dir)); // may outlive the client
+    assert!(!open("RiotClientServices.exe", r"C:\Riot Games\Riot Client"));
+    assert!(!open("LeagueClient.exe", r"C:\Other"));
+    assert!(!league_open(&p("LeagueClient.exe", None, None), &[])); // ignored or uninstalled
 }
 
 #[test]

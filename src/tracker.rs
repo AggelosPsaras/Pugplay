@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 pub const IDLE_LIMIT: i64 = 10 * 60;
 /// A game may vanish briefly while it restarts itself.
 pub const GRACE: i64 = 60;
+/// How long a match may be gone and still be the same one after a reconnect.
+pub const RECONNECT: i64 = 2 * 60;
 /// A bigger jump between checks means the PC was asleep.
 pub const SLEEP_GAP: i64 = 60;
 
@@ -37,12 +39,22 @@ struct Session {
 pub struct Tracker {
     sessions: HashMap<String, Session>,
     foreground_only: HashSet<String>,
+    matches: HashSet<String>,
     last: Option<i64>,
 }
 
 impl Tracker {
     pub fn set_foreground_only(&mut self, ids: HashSet<String>) {
         self.foreground_only = ids;
+    }
+
+    /// Games where every match is a session, and time between two is never counted.
+    pub fn set_matches(&mut self, ids: HashSet<String>) {
+        self.matches = ids;
+    }
+
+    fn grace(&self, game: &str) -> i64 {
+        if self.matches.contains(game) { RECONNECT } else { GRACE }
     }
 
     pub fn tick(&mut self, s: &Snapshot) -> Vec<Event> {
@@ -58,6 +70,12 @@ impl Tracker {
             let front = s.foreground.as_ref() == Some(game);
             let fg_only = self.foreground_only.contains(game);
             let using = front && s.idle_secs < IDLE_LIMIT;
+            let is_match = self.matches.contains(game);
+            // Back too late to be the same match.
+            if is_match && self.sessions.get(game).is_some_and(|ses| s.now - ses.last_seen > RECONNECT) {
+                let ses = self.sessions.remove(game).unwrap();
+                finish(game, &ses, &mut ev);
+            }
             if !self.sessions.contains_key(game) {
                 if fg_only && !using {
                     continue;
@@ -81,6 +99,8 @@ impl Tracker {
                 }
                 continue;
             }
+            // Just reconnected: the time away wasn't played.
+            let dt = if is_match && s.now - ses.last_seen > dt { 0 } else { dt };
             let mut active = 0;
             if front {
                 ses.last_foreground = s.now;
@@ -91,7 +111,7 @@ impl Tracker {
             if s.idle_secs <= dt.max(1) {
                 active = std::mem::take(&mut ses.pending);
             }
-            let open = s.now - ses.last_seen;
+            let open = if is_match { dt } else { s.now - ses.last_seen };
             ses.last_seen = s.now;
             ev.push(Event::Progress { game: game.clone(), at: s.now, open, active });
         }
@@ -99,7 +119,7 @@ impl Tracker {
         let gone: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(g, ses)| !s.running.contains(*g) && s.now - ses.last_seen > GRACE)
+            .filter(|(g, ses)| !s.running.contains(*g) && s.now - ses.last_seen > self.grace(g))
             .map(|(g, _)| g.clone())
             .collect();
         for g in gone {

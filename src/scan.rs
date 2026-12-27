@@ -181,7 +181,7 @@ pub fn riot(programdata: &Path) -> Vec<Game> {
         }
         let (name, exes): (String, &[&str]) = match product {
             "valorant" => ("VALORANT".into(), &["valorant-win64-shipping.exe"]),
-            "league_of_legends" => ("League of Legends".into(), &["league of legends.exe", "leagueclientux.exe"]),
+            "league_of_legends" => ("League of Legends".into(), &["league of legends.exe"]),
             "teamfighttactics" => ("Teamfight Tactics".into(), &["tftclient-win64-shipping.exe"]),
             "bacon" => ("Legends of Runeterra".into(), &["lor.exe"]),
             "lion" => ("2XKO".into(), &[]),

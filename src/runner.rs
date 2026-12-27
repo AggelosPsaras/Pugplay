@@ -20,6 +20,8 @@ pub enum Cmd {
 pub enum Note<'a> {
     Started { id: &'a str, name: &'a str },
     Stopped { id: &'a str, name: &'a str },
+    /// The game or its client opened or closed. Says nothing about playtime.
+    Open { id: &'a str, open: bool },
     /// Games running right now, the one in front first, each with the Unix
     /// time its session timer counts from. Sent when any of that changes.
     Running(Vec<(String, i64)>),
@@ -48,6 +50,7 @@ pub fn run(db: &mut Db, cmds: &Receiver<Cmd>, mut note: impl FnMut(Note)) {
     let mut scanned: Option<Instant> = None;
     let mut reload = false;
     let mut order: Vec<String> = vec![];
+    let mut league = false;
     loop {
         let rescan = scanned.map_or(true, |t| t.elapsed() >= RESCAN);
         if rescan || reload {
@@ -61,18 +64,25 @@ pub fn run(db: &mut Db, cmds: &Receiver<Cmd>, mut note: impl FnMut(Note)) {
             }
             reload = false;
             names.extend(games.iter().map(|g| (g.id.clone(), g.name.clone())));
+            tracker.set_matches([matcher::LEAGUE.to_string()].into());
             tracker.set_foreground_only(games.iter().filter(|g| g.foreground_only).map(|g| g.id.clone()).collect());
         }
 
         let front = win::foreground_pid();
         let (mut running, mut foreground) = (HashSet::new(), None);
+        let mut open = false;
         for p in win::processes() {
+            open |= matcher::league_open(&p, &games);
             if let Some(g) = matcher::find(&p, &games) {
                 if p.pid == front {
                     foreground = Some(g.id.clone());
                 }
                 running.insert(g.id.clone());
             }
+        }
+        if open != league {
+            league = open;
+            note(Note::Open { id: matcher::LEAGUE, open });
         }
         let now = chrono::Utc::now().timestamp();
         let snap = Snapshot { now, running, foreground, idle_secs: idle.secs() };

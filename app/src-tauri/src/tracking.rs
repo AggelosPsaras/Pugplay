@@ -63,6 +63,12 @@ impl Tracking {
                 // Totals and "last played" are final now.
                 Note::Stopped { .. } => update(&|_| {}),
                 Note::Started { .. } => {}
+                Note::Open { id, open } => update(&|s| {
+                    s.client.retain(|p| p != id);
+                    if open {
+                        s.client.push(id.to_string());
+                    }
+                }),
                 Note::SaveFailed(e) => eprintln!("could not save: {e}"),
             });
         });
