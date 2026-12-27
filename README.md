@@ -4,11 +4,13 @@ PugPlay is a game launcher and playtime tracker for Windows. It finds the games 
 
 It has a desktop app and a command-line version that share the same data.
 
-## Screenshot
+## Screenshots
 
-<!-- Save a picture as docs/screenshot.png, then replace the line below with:
-![The PugPlay library](docs/screenshot.png) -->
-*Screenshot to be added.*
+![The library, with recent games in the banner](docs/library.png)
+
+| Game page | Storage |
+| --- | --- |
+| ![A game's page with its playtime and size](docs/game.png) | ![The Storage page with the biggest games](docs/storage.png) |
 
 ## Features
 
