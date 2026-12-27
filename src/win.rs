@@ -165,3 +165,40 @@ pub fn autostart_off() -> std::io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// Small secrets, kept in Windows Credential Manager.
+pub mod secret {
+    use super::wide;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Security::Credentials::*;
+
+    pub fn get(name: &str) -> Option<String> {
+        let mut c: *mut CREDENTIALW = null_mut();
+        unsafe {
+            if CredReadW(wide(name).as_ptr(), CRED_TYPE_GENERIC, 0, &mut c) == 0 {
+                return None;
+            }
+            let (data, len) = ((*c).CredentialBlob, (*c).CredentialBlobSize as usize);
+            let v = if data.is_null() { vec![] } else { std::slice::from_raw_parts(data, len).to_vec() };
+            CredFree(c as _);
+            String::from_utf8(v).ok().filter(|s| !s.is_empty())
+        }
+    }
+
+    pub fn set(name: &str, value: &str) -> bool {
+        let (mut target, mut blob) = (wide(name), value.as_bytes().to_vec());
+        unsafe {
+            let mut c: CREDENTIALW = std::mem::zeroed();
+            c.Type = CRED_TYPE_GENERIC;
+            c.TargetName = target.as_mut_ptr();
+            c.CredentialBlob = blob.as_mut_ptr();
+            c.CredentialBlobSize = blob.len() as u32;
+            c.Persist = CRED_PERSIST_LOCAL_MACHINE;
+            CredWriteW(&c, 0) != 0
+        }
+    }
+
+    pub fn delete(name: &str) {
+        unsafe { CredDeleteW(wide(name).as_ptr(), CRED_TYPE_GENERIC, 0) };
+    }
+}

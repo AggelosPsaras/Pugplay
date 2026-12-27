@@ -10,6 +10,7 @@ export type Game = {
   launcher: string;
   hasFolder: boolean;
   cover: string | null;
+  banner: string | null;
   customCover: boolean;
 };
 
@@ -26,6 +27,10 @@ export const api = {
   openFolder: (id: string) => invoke<void>("open_folder", { id }),
   setCover: (id: string, file: string) => invoke<void>("set_cover", { id, file }),
   clearCover: (id: string) => invoke<void>("clear_cover", { id }),
+  findCovers: (quiet: boolean) => invoke<void>("find_covers", { quiet }),
+  hasKey: () => invoke<boolean>("has_key"),
+  setKey: (key: string) => invoke<void>("set_key", { key }),
+  openKeyPage: () => invoke<void>("open_key_page"),
   autostart: () => invoke<boolean>("autostart"),
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
   status: () => invoke<Status>("status"),

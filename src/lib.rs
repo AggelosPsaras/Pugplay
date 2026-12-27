@@ -1,3 +1,4 @@
+pub mod covers;
 pub mod db;
 pub mod launchers;
 pub mod matcher;

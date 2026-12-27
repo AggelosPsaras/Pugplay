@@ -46,7 +46,7 @@ section + section { margin-top: 36px; }
 
 .card { display: block; min-width: 0; border-radius: 10px; }
 .face { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); transition: transform .16s ease-out, box-shadow .16s; }
-.wide .face { aspect-ratio: 16 / 10; }
+.wide .face { aspect-ratio: 460 / 215; }
 .card:hover .face { transform: translateY(-3px); box-shadow: inset 0 0 0 1px var(--fawn), 0 10px 24px #0008; }
 .card:active .face { transform: none; }
 .face img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -73,6 +73,7 @@ select { margin-left: 8px; padding: 6px 8px; border: 1px solid var(--line); bord
 .page { position: absolute; inset: 66px 0 0; z-index: 2; overflow-y: auto; padding: 10px 32px 48px; background: var(--bg); outline: 0; }
 .back { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--dim); }
 .back:hover { color: var(--text); }
+.game .face { align-self: start; }
 .game { display: grid; grid-template-columns: minmax(200px, 340px) 1fr; gap: 48px; max-width: 1080px; margin: 24px auto 0; }
 .game .name { inset: 22px; font-size: 32px; }
 .about { min-width: 0; align-self: center; }
@@ -107,6 +108,8 @@ form input { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(-
 .quiet, .primary { padding: 8px 14px; border-radius: 8px; white-space: nowrap; }
 .quiet { border: 1px solid var(--line); }
 .quiet:hover:enabled { border-color: var(--dim); }
+.link { justify-self: start; color: var(--fawn); }
+.link:hover { text-decoration: underline; }
 .primary { justify-self: end; margin-top: 12px; background: var(--fawn); color: #21170c; font-weight: 600; }
 .error { color: #f0907c; }
 .muted { color: var(--dim); }

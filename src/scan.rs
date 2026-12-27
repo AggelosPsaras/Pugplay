@@ -313,6 +313,17 @@ pub fn dedupe(games: Vec<Game>) -> Vec<Game> {
 
 // ------------------------------------------------------- Whole-PC scan
 
+/// Where Steam itself is installed.
+#[cfg(windows)]
+pub fn steam_root() -> Option<PathBuf> {
+    use winreg::{enums::*, RegKey};
+    let read = |root, key, value| RegKey::predef(root).open_subkey(key).and_then(|k| k.get_value::<String, _>(value));
+    read(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath")
+        .or_else(|_| read(HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"))
+        .ok()
+        .map(PathBuf::from)
+}
+
 #[cfg(windows)]
 pub fn scan_all() -> Vec<Game> {
     use winreg::enums::*;
@@ -324,15 +335,8 @@ pub fn scan_all() -> Vec<Game> {
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
     let mut all = vec![];
 
-    if let Ok(p) = hkcu
-        .open_subkey("Software\\Valve\\Steam")
-        .and_then(|k| k.get_value::<String, _>("SteamPath"))
-        .or_else(|_| {
-            hklm.open_subkey("SOFTWARE\\WOW6432Node\\Valve\\Steam")
-                .and_then(|k| k.get_value::<String, _>("InstallPath"))
-        })
-    {
-        all.extend(steam(Path::new(&p)));
+    if let Some(p) = steam_root() {
+        all.extend(steam(&p));
     }
 
     let epic_data = hklm

@@ -29,6 +29,17 @@ pub struct Entry {
     pub last_played: i64,
     /// File name, and whether the player chose it.
     pub cover: Option<(String, bool)>,
+    /// A wide picture, if one was found.
+    pub banner: Option<String>,
+}
+
+/// Pictures found for a game, as file names in the covers folder.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Art {
+    pub cover: Option<String>,
+    pub banner: Option<String>,
+    /// When SteamGridDB was last asked, or 0.
+    pub checked: i64,
 }
 
 pub fn local_day(ts: i64) -> String {
@@ -73,7 +84,10 @@ impl Db {
                day TEXT NOT NULL, open_secs INTEGER NOT NULL, active_secs INTEGER NOT NULL,
                PRIMARY KEY(session_id, day));
              CREATE TABLE IF NOT EXISTS covers(
-               game_id TEXT PRIMARY KEY REFERENCES games(id), file TEXT NOT NULL, custom INTEGER NOT NULL);",
+               game_id TEXT PRIMARY KEY REFERENCES games(id), file TEXT NOT NULL, custom INTEGER NOT NULL);
+             -- Pictures found automatically. A custom cover goes before these.
+             CREATE TABLE IF NOT EXISTS art(
+               game_id TEXT PRIMARY KEY REFERENCES games(id), cover TEXT, banner TEXT, checked INTEGER NOT NULL);",
         )?;
         if c.prepare("SELECT store_last_played FROM games").is_err() {
             // If another copy adds it at the same moment, that's just as good.
@@ -138,14 +152,39 @@ impl Db {
             let (id, v) = r?;
             covers.insert(id, v);
         }
+        let mut art = self.art()?;
         Ok(self
             .games()?
             .into_iter()
             .map(|game| {
                 let (last, active) = played.get(&game.id).copied().unwrap_or_default();
-                Entry { last_played: last.max(game.store_last_played), active, cover: covers.remove(&game.id), game }
+                let art = art.remove(&game.id).unwrap_or_default();
+                Entry {
+                    last_played: last.max(game.store_last_played),
+                    active,
+                    cover: covers.remove(&game.id).or(art.cover.map(|f| (f, false))),
+                    banner: art.banner,
+                    game,
+                }
             })
             .collect())
+    }
+
+    pub fn art(&self) -> Result<HashMap<String, Art>> {
+        let mut q = self.0.prepare("SELECT game_id, cover, banner, checked FROM art")?;
+        let r = q.query_map([], |r| Ok((r.get(0)?, Art { cover: r.get(1)?, banner: r.get(2)?, checked: r.get(3)? })))?;
+        r.collect()
+    }
+
+    pub fn set_art(&self, id: &str, a: &Art) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO art VALUES(?1, ?2, ?3, ?4)", params![id, a.cover, a.banner, a.checked])?;
+        Ok(())
+    }
+
+    /// Ask SteamGridDB again about everything still missing, such as after a new key.
+    pub fn retry_art(&self) -> Result<()> {
+        self.0.execute("UPDATE art SET checked = 0 WHERE cover IS NULL OR banner IS NULL", [])?;
+        Ok(())
     }
 
     /// Id, name and store of everything being left out.

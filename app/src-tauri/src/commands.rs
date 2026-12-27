@@ -2,12 +2,16 @@
 
 use crate::tracking::Tracking;
 use crate::Store;
+use pugplay::covers::{self, SteamGridDb};
 use pugplay::launchers::{self, Opened};
 use pugplay::model::{Detect, Game};
 use pugplay::{matcher, scan, win};
 use serde::Serialize;
 use std::path::Path;
-use tauri::State;
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Emitter, State};
+
+const KEY: &str = "PugPlay SteamGridDB key";
 
 type Res<T> = Result<T, String>;
 
@@ -29,12 +33,15 @@ pub struct Item {
     launcher: String,
     has_folder: bool,
     cover: Option<String>,
+    /// A wide picture for "Continue playing".
+    banner: Option<String>,
     custom_cover: bool,
 }
 
 #[tauri::command(async)]
 pub fn library(s: State<Store>) -> Res<Vec<Item>> {
     let entries = s.db().library().map_err(text)?;
+    let file = |f: String| Some(s.covers.join(f)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
     Ok(entries
         .into_iter()
         .map(|e| Item {
@@ -44,11 +51,8 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
             launcher: launchers::launcher(&e.game.store).0.to_string(),
             has_folder: launchers::folder(&e.game).is_some(),
             custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
-            cover: e
-                .cover
-                .map(|c| s.covers.join(c.0))
-                .filter(|p| p.is_file())
-                .map(|p| p.to_string_lossy().into_owned()),
+            cover: e.cover.and_then(|c| file(c.0)),
+            banner: e.banner.and_then(file),
             id: e.game.id,
             name: e.game.name,
             store: e.game.store,
@@ -122,12 +126,7 @@ pub fn set_cover(s: State<Store>, id: String, file: String) -> Res<()> {
         return Err("That picture is over 20 MB".into());
     }
     let data = std::fs::read(&file).map_err(text)?;
-    let ext = match data.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => "png",
-        [0xFF, 0xD8, 0xFF, ..] => "jpg",
-        d if d.len() > 12 && &d[..4] == b"RIFF" && &d[8..12] == b"WEBP" => "webp",
-        _ => return Err("Choose a PNG, JPEG or WebP picture".into()),
-    };
+    let ext = covers::image_ext(&data).ok_or("Choose a PNG, JPEG or WebP picture")?;
     // A new name each time, so the window never shows the old picture.
     let stamp = std::time::UNIX_EPOCH.elapsed().map_err(text)?.as_millis();
     let safe: String = g.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(60).collect();
@@ -149,6 +148,58 @@ fn remove(s: &Store, old: Option<String>) {
     if let Some(f) = old {
         let _ = std::fs::remove_file(s.covers.join(f));
     }
+}
+
+/// Looks for missing covers. When `quiet`, being offline isn't worth reporting.
+#[tauri::command(async)]
+pub fn find_covers(app: AppHandle, s: State<Store>, quiet: bool) -> Res<()> {
+    if s.finding.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    let online = win::secret::get(KEY).map(|k| SteamGridDb::new(&k));
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
+    let r = covers::find_all(
+        &|f| f(&s.db()),
+        &s.covers,
+        scan::steam_root().as_deref(),
+        online.as_ref(),
+        now,
+        &|| drop(app.emit("covers", ())),
+    );
+    s.finding.store(false, Ordering::Release);
+    match r {
+        Err(covers::Error::Unavailable(_)) if quiet => Ok(()),
+        r => r.map_err(text),
+    }
+}
+
+/// The key itself is never sent to the interface.
+#[tauri::command(async)]
+pub fn has_key() -> bool {
+    win::secret::get(KEY).is_some()
+}
+
+/// Checks and saves the SteamGridDB key. An empty one removes it.
+#[tauri::command(async)]
+pub fn set_key(s: State<Store>, key: String) -> Res<()> {
+    let key = key.trim();
+    if key.is_empty() {
+        win::secret::delete(KEY);
+        return Ok(());
+    }
+    if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(covers::Error::BadKey.to_string());
+    }
+    SteamGridDb::new(key).check_key().map_err(text)?;
+    if !win::secret::set(KEY, key) {
+        return Err("Windows couldn't save the key".into());
+    }
+    s.db().retry_art().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn open_key_page() {
+    win::open("https://www.steamgriddb.com/profile/preferences/api", "");
 }
 
 #[tauri::command(async)]

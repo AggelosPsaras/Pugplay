@@ -41,14 +41,24 @@ export default function App() {
   useEffect(() => {
     load();
     // Anything installed since the last scan.
-    api.rescan().then(load, fail);
+    api.rescan().then(load).then(() => api.findCovers(true)).catch(fail);
     api.status().then(setStatus, fail);
     const off = listen<Status>("status", (e) => {
       setStatus(e.payload);
       load();
     });
+    // Covers can arrive many at a time.
+    let soon = 0;
+    const art = listen("covers", () => {
+      soon ||= window.setTimeout(() => {
+        soon = 0;
+        load();
+      }, 250);
+    });
     addEventListener("focus", load);
     return () => {
+      clearTimeout(soon);
+      art.then((f) => f());
       off.then((f) => f());
       removeEventListener("focus", load);
     };
@@ -244,7 +254,7 @@ export default function App() {
           onAdded={(name) => {
             setDialog(null);
             setToast({ text: `Added ${name}` });
-            load();
+            load().then(() => api.findCovers(true)).catch(fail);
           }}
         />
       )}
@@ -278,23 +288,25 @@ function Card({ game: g, wide, playing, onOpen, onMenu }: {
   onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const name = shortName(g);
+  // The player's own cover always comes first, even cropped to a wide tile.
+  const art = wide && !g.customCover ? (g.banner ?? g.cover) : g.cover;
   return (
     <button
-      className={`card${wide ? " wide" : ""}${g.cover ? " art" : ""}`}
+      className={`card${wide ? " wide" : ""}${art ? " art" : ""}`}
       title={g.name}
       onClick={onOpen}
       onContextMenu={onMenu}
     >
       <span className="face">
-        {g.cover ? (
-          <img src={coverUrl(g.cover)} alt="" loading="lazy" decoding="async" draggable={false} />
+        {art ? (
+          <img src={coverUrl(art)} alt="" loading="lazy" decoding="async" draggable={false} />
         ) : (
           <span className={name.length > 26 ? "name long" : "name"}>{name}</span>
         )}
         {playing && <span className="now">Playing now</span>}
       </span>
       <span className="info">
-        {g.cover && <b>{name}</b>}
+        {art && <b>{name}</b>}
         <small>{wide ? `${g.store}, ${ago(g.lastPlayed).toLowerCase()}` : g.store}</small>
         <small>{duration(g.played)}</small>
       </span>

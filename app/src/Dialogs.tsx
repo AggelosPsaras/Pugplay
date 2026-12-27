@@ -53,6 +53,54 @@ export function AddGame({ onClose, onAdded }: { onClose: () => void; onAdded: (n
   );
 }
 
+/** The key goes straight to Windows Credential Manager and is never read back here. */
+function CoverKey({ onError }: { onError: (e: unknown) => void }) {
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => void api.hasKey().then(setSaved, onError), []);
+
+  function save(k: string) {
+    setBusy(true);
+    setError("");
+    api
+      .setKey(k)
+      .then(() => {
+        setSaved(!!k);
+        setKey("");
+        if (k) api.findCovers(false).catch(onError);
+      })
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  }
+
+  return (
+    <>
+      <h3>Covers from SteamGridDB</h3>
+      <p className="muted">
+        Fills in covers Steam doesn't have. PugPlay sends the names of those games, and just "Minecraft" for instances.
+      </p>
+      {saved ? (
+        <div className="row">
+          <span>Key saved<small>Kept in Windows Credential Manager</small></span>
+          <button className="quiet" disabled={busy} onClick={() => save("")}>Remove key</button>
+        </div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
+          <label htmlFor="key">API key</label>
+          <div className="file">
+            <input id="key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+            <button className="quiet" disabled={busy || !key.trim()}>{busy ? "Checking" : "Save"}</button>
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button type="button" className="link" onClick={() => void api.openKeyPage()}>Get a free key</button>
+        </form>
+      )}
+    </>
+  );
+}
+
 export function Settings({ onClose, onChanged, onError }: {
   onClose: () => void;
   onChanged: () => void;
@@ -101,6 +149,7 @@ export function Settings({ onClose, onChanged, onError }: {
           {scanning ? "Scanning" : "Scan now"}
         </button>
       </div>
+      <CoverKey onError={onError} />
       <h3>Ignored games</h3>
       {ignored.length === 0 && <p className="muted">None. Right-click a game to leave it out.</p>}
       <ul className="ignored">

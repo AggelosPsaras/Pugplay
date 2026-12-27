@@ -5,6 +5,7 @@ mod tracking;
 
 use pugplay::{db::Db, win};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -14,6 +15,8 @@ use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 pub struct Store {
     db: Mutex<Db>,
     pub covers: PathBuf,
+    /// Set while covers are being looked up.
+    pub finding: AtomicBool,
 }
 
 impl Store {
@@ -66,7 +69,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if file.is_file() && !backup.exists() {
         Db::backup(&file, &backup)?;
     }
-    app.manage(Store { db: Mutex::new(Db::open(&file)?), covers });
+    app.manage(Store { db: Mutex::new(Db::open(&file)?), covers, finding: AtomicBool::new(false) });
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
 
     // Autostart used to run the command-line tracker.
@@ -117,6 +120,10 @@ fn main() {
             commands::open_folder,
             commands::set_cover,
             commands::clear_cover,
+            commands::find_covers,
+            commands::has_key,
+            commands::set_key,
+            commands::open_key_page,
             commands::autostart,
             commands::set_autostart,
             tracking::status,
