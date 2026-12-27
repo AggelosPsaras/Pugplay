@@ -248,6 +248,22 @@ pub fn roblox(localappdata: &Path) -> Vec<Game> {
     vec![g]
 }
 
+/// Pokémon TCG Live has no launcher, only an entry in Windows' list of
+/// installed programs. That can give the folder around the game's own.
+pub fn pokemon(title: &str, location: &Path, version: &str) -> Option<Game> {
+    const EXE: &str = "Pokemon TCG Live.exe";
+    if !title.ends_with("Trading Card Game Live") || !location.is_absolute() {
+        return None;
+    }
+    let dir = [location.join(title), location.to_path_buf()].into_iter().find(|d| d.join(EXE).is_file())?;
+    let mut g = Game::new("Pokémon", "", "Pokémon TCG Live", Detect::Folder(dir.clone()));
+    g.id = "pokemon:tcglive".into();
+    g.version = version.into();
+    g.launch = Some(dir.join(EXE).to_string_lossy().into_owned());
+    g.exe_names = vec![EXE.to_lowercase()];
+    Some(g)
+}
+
 /// The same install can appear in two launchers, such as a Ubisoft game
 /// bought on Steam. Keep the first one, so stores go in order of priority.
 pub fn dedupe(games: Vec<Game>) -> Vec<Game> {
@@ -333,6 +349,17 @@ pub fn scan_all() -> Vec<Game> {
         all.push(minecraft(&appdata));
     }
     all.extend(roblox(&local));
+
+    const UNINSTALL: &str = "Microsoft\\Windows\\CurrentVersion\\Uninstall";
+    for (root, key) in [(&hklm, "SOFTWARE"), (&hklm, "SOFTWARE\\WOW6432Node"), (&hkcu, "Software")] {
+        let Ok(list) = root.open_subkey(format!("{key}\\{UNINSTALL}")) else { continue };
+        // The key's name changes with every version, so go by the title.
+        all.extend(list.enum_keys().flatten().filter_map(|id| {
+            let k = list.open_subkey(id).ok()?;
+            let text = |v: &str| k.get_value::<String, _>(v).unwrap_or_default();
+            pokemon(&text("DisplayName"), Path::new(&text("InstallLocation")), &text("DisplayVersion"))
+        }));
+    }
     dedupe(all)
 }
 

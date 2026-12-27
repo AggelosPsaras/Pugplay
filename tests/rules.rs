@@ -492,3 +492,24 @@ fn favorites_are_kept() {
     db.set_favorite("steam:a", false).unwrap();
     assert!(favorites(&db).is_empty());
 }
+
+#[test]
+fn pokemon_tcg_live_is_found_in_or_beside_its_listed_folder() {
+    let t = Tmp::new("pokemon");
+    let title = "Pokémon Trading Card Game Live";
+    assert!(scan::pokemon(title, &t.0, "1").is_none()); // uninstalled
+    t.put(&format!("{title}/Pokemon TCG Live.exe"), "");
+    let own = t.0.join(title);
+    for listed in [&t.0, &own] {
+        let g = scan::pokemon(title, listed, "1.33.0.0").unwrap();
+        assert_eq!((g.id.as_str(), g.name.as_str()), ("pokemon:tcglive", "Pokémon TCG Live"));
+        assert_eq!(g.detect, Detect::Folder(own.clone()));
+        assert_eq!(g.launch.as_deref(), Some(&*own.join("Pokemon TCG Live.exe").to_string_lossy()));
+        let p = |name: &str| Proc { pid: 1, name: name.into(), path: Some(own.join(name).to_string_lossy().into()), minecraft: false };
+        let games = [g];
+        assert!(find(&p("Pokemon TCG Live.exe"), &games).is_some());
+        assert!(find(&p("UnityCrashHandler64.exe"), &games).is_none());
+    }
+    assert!(scan::pokemon("Something else", &t.0, "1").is_none());
+    assert!(scan::pokemon(title, Path::new(""), "1").is_none());
+}

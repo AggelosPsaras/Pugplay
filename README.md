@@ -30,6 +30,7 @@ It has a desktop app and a command-line version that share the same data.
 | HoYoPlay | Each installed game | Opens the game's page in HoYoPlay |
 | Minecraft | Java and Bedrock, as one game | Opens the Minecraft launcher you choose |
 | Roblox | Roblox as a whole | Opens Roblox |
+| None | Pokémon TCG Live | Starts the game |
 
 Minecraft appears when the Minecraft Launcher, Modrinth App, CurseForge or Prism Launcher is installed. Games the scan misses can be added with `pugplay add`.
 
