@@ -1,83 +1,132 @@
 # PugPlay
 
-Finds the games installed by every launcher on a Windows PC and tracks playtime across all of them in one place.
+PugPlay is a game launcher and playtime tracker for Windows. It finds the games installed by your different launchers, shows them in one library, and records how long you play each one.
 
-## Desktop app
+It has a desktop app and a command-line version that share the same data.
 
-`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. The top of the library shows the running game with a session timer, or the last one you played with a Play button; its art also tints the page. It takes turns with your other recent games, unless you click one or turn that off in Settings. Hover over a cover for its details, or right-click it to add it to Favorites. Show names is in Settings. The timer and animations stop while the window is hidden, and animations stay off if Windows has them off. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
+## Screenshot
 
-Covers, large art and logos come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent. Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
+<!-- Save a picture as docs/screenshot.png, then replace the line below with:
+![The PugPlay library](docs/screenshot.png) -->
+*Screenshot to be added.*
 
-Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
+## Features
 
-## Command line
-
-`pugplay.exe` uses the same database. Run it alone to list your games and start tracking, or use:
-
-| Command | What it does |
-| --- | --- |
-| `pugplay scan` | List detected games |
-| `pugplay track` | Track playtime |
-| `pugplay stats [days\|all]` | Show playtime, 7 days by default |
-| `pugplay play <name>` | Start a game |
-| `pugplay add <name> <exe>` | Add a game the scan missed |
-| `pugplay ignore <name>` | Leave a game out (`unignore` to undo) |
-| `pugplay autostart on\|off` | Start the app in the tray at sign-in, or the background tracker if the app is not next to `pugplay.exe` |
+- One library for games from Steam, Epic Games, Ubisoft Connect, Riot Games, HoYoPlay, Minecraft and Roblox
+- Automatic playtime tracking, including from the system tray
+- Separate totals for time actually played and time the game was open
+- A banner with the running game and a session timer, or your recent games
+- Favorites, search, sorting and adjustable cover size
+- Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
+- A Storage page with the space each game uses and the free space on each drive
 
 ## Supported launchers
 
-| Launcher | Detection | Direct launch |
+| Launcher | What is detected | What Play does |
 | --- | --- | --- |
-| Steam, Epic, Ubisoft Connect, Riot | Each game | Yes |
-| HoYoPlay | Each game | Opens the game's page in HoYoPlay |
-| Minecraft | Java from any launcher, and Bedrock, as one game | Opens the launcher you choose |
+| Steam, Epic Games, Ubisoft Connect, Riot Games | Each installed game | Starts the game through its launcher |
+| HoYoPlay | Each installed game | Opens the game's page in HoYoPlay |
+| Minecraft | Java and Bedrock, as one game | Opens the Minecraft launcher you choose |
 | Roblox | Roblox as a whole | Opens Roblox |
 
-Games started through the Paradox Launcher are tracked by the store they were installed from. Add standalone ones with `pugplay add`.
+Minecraft appears when the Minecraft Launcher, Modrinth App, CurseForge or Prism Launcher is installed. Games the scan misses can be added with `pugplay add`.
 
-Minecraft appears when the Minecraft Launcher, Modrinth App, CurseForge or Prism Launcher is installed. The first time you open it, PugPlay asks which one to use.
+## Installation
 
-## Disk space
+There is no ready-made download yet, so PugPlay has to be built from source. It is developed and tested on Windows 11.
 
-A game shows the size from Steam's or Epic's own records at once, then a count of the files in its folder, which also includes what the game downloaded by itself. Counting runs at low priority, never while a game is running, and only lists folders. It is repeated after an update, weekly, or with Refresh size. Links to other folders are not followed. The Storage page shows the total, free space per drive and the biggest games.
+### Requirements
 
-Minecraft's size is the data folders of its installed launchers, including worlds and modpacks.
+- [Rust](https://rustup.rs)
+- Visual Studio C++ Build Tools
+- [Node.js](https://nodejs.org) 24 or newer
+- Microsoft Edge WebView2 Runtime, which is included in Windows 11
+
+### Build
+
+```powershell
+git clone https://github.com/AggelosPsaras/Pugplay.git
+cd Pugplay
+
+# Command-line version
+cargo build --release
+
+# Desktop app
+cd app
+npm install
+npx tauri build --no-bundle
+```
+
+Both programs are created in `target\release`: `pugplay-app.exe` is the desktop app and `pugplay.exe` is the command-line version. Keep them in the same folder.
+
+### Development
+
+| Task | Command | Folder |
+| --- | --- | --- |
+| Run the app with live reload | `npx tauri dev` | `app` |
+| Test the core | `cargo test` | project root |
+| Test the interface | `npm test` | `app` |
+
+## Usage
+
+### Desktop app
+
+Open `pugplay-app.exe`. Click a game to open its page, or right-click it for more options, such as adding it to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu.
+
+To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings. PugPlay never replaces a cover you chose yourself.
+
+### Command line
+
+| Command | What it does |
+| --- | --- |
+| `pugplay` | List your games, then start tracking |
+| `pugplay scan` | List detected games |
+| `pugplay track` | Track playtime |
+| `pugplay stats [days\|all]` | Show playtime, for the last 7 days by default |
+| `pugplay play <name>` | Start a game |
+| `pugplay add <name> <exe>` | Add a game the scan missed |
+| `pugplay ignore <name>` | Leave a game out; `unignore` brings it back |
+| `pugplay autostart on\|off` | Start tracking when you sign in to Windows |
+
+Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
 
 ## How tracking works
 
-Every five seconds PugPlay checks which programs are running and matches them to installed games.
+Every five seconds, PugPlay checks which programs are running and matches them to your installed games.
 
 - **Played** is time with the game in front and recent input. Stretches of 10 minutes or more without input are left out.
 - **Open** is all the time the game was running.
-- Sessions under a minute are dropped.
-- League of Legends counts only during a match. While only its client is open, it shows "Client open" and can't be opened again. Each match is a session. If the game closes and opens again within 2 minutes, that is treated as a reconnect and continues the session; the time in between is not counted.
+- Sessions shorter than a minute are dropped.
 - Keyboard, mouse and Xbox-compatible controllers count as input. PlayStation controllers count only through a tool that emulates an Xbox controller, such as Steam Input.
+- Playtime that Steam had already recorded is added to a game's total.
 
-PugPlay reads program paths. For Java programs it also checks whether the command line is Minecraft's, and keeps only the yes or no, because that line can hold a login token. Time in a Minecraft launcher doesn't count. PugPlay does not read or change game memory. Data stays in `%LOCALAPPDATA%\PugPlay\pugplay.db`.
+Some games have their own rules:
 
-## Building
+- **League of Legends** counts only during a match, not while the client is open. Each match is its own session. Reconnecting within two minutes continues the same session, without counting the time away.
+- **Minecraft** counts only while the game itself is running, not its launcher.
 
-Install [Rust](https://rustup.rs), the Visual Studio C++ Build Tools and [Node.js](https://nodejs.org).
+## Privacy
 
-- App: in `app`, run `npm install` once, then `npx tauri build --no-bundle`. For development, use `npx tauri dev`.
-- Command line: `cargo build --release`
-- Tests: `cargo test`, and `npm test` in `app`
+- PugPlay has no account, analytics or telemetry. Your library and playtime stay on your PC, in `%LOCALAPPDATA%\PugPlay`.
+- It does not read or change game memory, inject code, draw over games or simulate input.
+- To recognise games, it reads the names and paths of running programs. For Java programs, it also checks whether the command line belongs to Minecraft. That line can contain a login token, so it is never saved or logged.
+- To detect whether you are playing, it checks how long ago the last input was, not what you typed.
+- Measuring disk space only lists files and their sizes. It never changes or deletes game files.
+- PugPlay itself goes online only for cover art, and only if you add a SteamGridDB key. It then sends SteamGridDB your key and the name or Steam app ID of the games it looks up. The key is stored in Windows Credential Manager.
 
-Both programs end up in `target/release`.
+## Project structure
 
-## Code
-
-| File | Purpose |
+| Path | Purpose |
 | --- | --- |
-| `src/scan.rs` | Finds games for each launcher |
-| `src/matcher.rs` | Matches running programs to games |
-| `src/tracker.rs` | Turns snapshots into sessions |
-| `src/runner.rs` | The tracking loop, shared by both programs |
-| `src/minecraft.rs` | Recognises Minecraft and its launchers |
-| `src/launchers.rs` | Starts games or opens their launcher |
-| `src/covers.rs` | Finds cover art, through a `CoverProvider` |
-| `src/size.rs` | Works out how much space games use |
-| `src/db.rs` | SQLite storage and statistics |
-| `src/win.rs` | Windows API calls |
-| `app/src-tauri` | The app: window, tray and commands |
-| `app/src` | The interface, in React |
+| `src` | Core library and command-line version, in Rust |
+| `app/src-tauri` | Desktop app: window, tray and commands, using Tauri |
+| `app/src` | Interface, in React and TypeScript |
+| `tests`, `app/tests` | Tests |
+
+## License
+
+PugPlay is available under the [MIT License](LICENSE).
+
+## Disclaimer
+
+PugPlay is an independent project. It is not affiliated with, endorsed by or sponsored by Valve, Epic Games, Ubisoft, Riot Games, HoYoverse, Mojang, Microsoft, Roblox, SteamGridDB or any other company mentioned here. All product names, logos and trademarks belong to their respective owners.

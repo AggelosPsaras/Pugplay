@@ -1,4 +1,28 @@
-/target
-node_modules
-/app/dist
-/app/src-tauri/gen
+# Build output
+target/
+node_modules/
+dist/
+/app/src-tauri/gen/
+*.exe
+*.pdb
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# PugPlay data: databases and downloaded covers
+*.db
+*.db-*
+*.sqlite*
+covers/
+
+# Logs, editors and Windows
+*.log
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
