@@ -33,6 +33,8 @@ It has a desktop app and a command-line version that share the same data.
 
 Minecraft appears when the Minecraft Launcher, Modrinth App, CurseForge or Prism Launcher is installed. Games the scan misses can be added with `pugplay add`.
 
+PugPlay looks for installed games when it starts, when you open its window and after you play, with a check every hour as a backup. It never does so while a game is running.
+
 ## Installation
 
 There is no ready-made download yet, so PugPlay has to be built from source. It is developed and tested on Windows 11.

@@ -1,6 +1,8 @@
 /** Rules for the rotating banner, kept apart from the page so they can be tested. */
 
 export const EVERY = 8;
+/** How long a clicked game stays before the banner moves on, in milliseconds. */
+export const STAY = 30_000;
 /** How long one game fades into the next, in milliseconds. */
 export const FADE = 450;
 
@@ -8,7 +10,7 @@ export type Rotation = {
   /** The setting is on and Windows animations are too. */
   on: boolean;
   games: number;
-  /** A thumbnail was clicked since the window opened. */
+  /** A thumbnail was clicked a moment ago. */
   stopped: boolean;
   running: boolean;
   windowVisible: boolean;

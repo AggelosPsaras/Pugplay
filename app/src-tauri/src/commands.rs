@@ -96,15 +96,6 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
         .collect())
 }
 
-#[tauri::command(async)]
-pub fn rescan(s: State<Store>, t: State<Tracking>, z: State<Sizes>) -> Res<()> {
-    let games = scan::scan_all();
-    s.db().save_scan(&games).map_err(text)?;
-    t.refresh();
-    z.wake();
-    Ok(())
-}
-
 pub fn game(s: &Store, id: &str) -> Res<Game> {
     let games = s.db().games().map_err(text)?;
     games.into_iter().find(|g| g.id == id).ok_or_else(|| "That game is no longer installed".into())

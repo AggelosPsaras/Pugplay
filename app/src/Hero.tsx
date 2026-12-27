@@ -77,6 +77,8 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
   const [bannerVisible, setBannerVisible] = useState(true);
   const windowVisible = useSyncExternalStore(shown.onChange, shown.visible);
   const section = useRef<HTMLElement>(null);
+  // Counts finished lines, so the next always starts, even if the game stays the same.
+  const [round, setRound] = useState(0);
   const changed = useRef(0);
   const count = useRef(0);
   const pressed = useRef<Game | null>(null);
@@ -118,7 +120,7 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
   }, [needed.join("|")]);
 
   useEffect(() => {
-    const o = new IntersectionObserver(([e]) => setBannerVisible(e.intersectionRatio >= 0.2), { threshold: [0, 0.2] });
+    const o = new IntersectionObserver((all) => setBannerVisible(all.at(-1)!.intersectionRatio >= 0.2), { threshold: [0, 0.2] });
     o.observe(section.current!);
     return () => o.disconnect();
   }, []);
@@ -133,6 +135,11 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
       for (const e of ends) removeEventListener(e, up);
     };
   }, []);
+
+  // A button that gets disabled or removed loses focus without saying so.
+  useEffect(() => {
+    if (focused && !section.current!.contains(document.activeElement)) setFocused(false);
+  });
 
   // What is on screen, which can lag a moment behind `target`.
   const g = find(view?.id) ?? target;
@@ -159,7 +166,8 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
       style={{ "--fade": `${FADE}ms`, "--every": `${EVERY}s` } as CSSProperties}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      onFocus={(e) => setFocused(e.target.matches(":focus-visible"))}
+      // Only moving here with Tab counts. Coming back to the window focuses the last button too.
+      onKeyUp={(e) => e.key === "Tab" && !e.altKey && setFocused(true)}
       onBlur={() => setFocused(false)}
     >
       <div className="scene" aria-hidden="true">
@@ -224,7 +232,14 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
               <Thumb game={o} />
               {stateOf(o) === "running" && <i className="now running">Running</i>}
               {active && going !== "off" && (
-                <i key={view?.n} className={`line ${going}`} onAnimationEnd={() => onNext(nextAfter(games.map((x) => x.id), g.id))} />
+                <i
+                  key={`${view?.n}-${round}`}
+                  className={`line ${going}`}
+                  onAnimationEnd={() => {
+                    setRound((n) => n + 1);
+                    onNext(nextAfter(games.map((x) => x.id), g.id));
+                  }}
+                />
               )}
             </button>
           );

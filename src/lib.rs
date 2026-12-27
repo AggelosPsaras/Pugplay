@@ -7,6 +7,7 @@ pub mod model;
 #[cfg(windows)]
 pub mod runner;
 pub mod scan;
+pub mod schedule;
 pub mod size;
 pub mod tracker;
 pub mod vdf;

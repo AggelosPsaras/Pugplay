@@ -24,7 +24,9 @@ mod app {
         matcher, minecraft,
         model::{Detect, Game},
         runner::{self, Note},
-        scan, win,
+        scan,
+        schedule::Scanner,
+        win,
     };
 
     type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -160,14 +162,14 @@ PugPlay - every launcher, one playtime tracker
         }
         // Kept open: the loop ends when the sender goes away.
         let (_keep, cmds) = std::sync::mpsc::channel();
-        runner::run(db, &cmds, |n| {
+        runner::run(db, &mut Scanner::default(), &cmds, |n| {
             if hidden {
                 return;
             }
             match n {
                 Note::Started { name, .. } => println!("  started  {name}"),
                 Note::Stopped { name, .. } => println!("  stopped  {name}"),
-                Note::Open { .. } | Note::Running(_) => {}
+                Note::Open { .. } | Note::Running(_) | Note::Scan(_) => {}
                 Note::SaveFailed(e) => eprintln!("  could not save: {e}"),
             }
         });

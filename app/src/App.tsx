@@ -11,7 +11,8 @@ import { Logo } from "./Logo";
 import { byRecent, live, playLabel, shelf, type State } from "./now";
 import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
-import { calm, whenVisible } from "./visible";
+import { STAY } from "./rotate";
+import { calm, shown as shownWindow, whenVisible } from "./visible";
 import pug from "./pug.svg";
 
 type Sort = "recent" | "played" | "name" | "size";
@@ -43,8 +44,8 @@ export default function App() {
   const [page, setPage] = useState<"library" | "storage">("library");
   const [rotate, setRotate] = useState(() => localStorage.getItem("rotate") !== "0");
   const noMotion = useSyncExternalStore(calm.onChange, calm.now);
-  // Set by clicking a thumbnail, until the window is opened again.
-  const [stopped, setStopped] = useState(false);
+  // When a thumbnail was last clicked, while that still holds the rotation.
+  const [stopped, setStopped] = useState<number | false>(false);
   // The recent game to show large, instead of the running or last one.
   const [picked, setPicked] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -72,8 +73,6 @@ export default function App() {
       }, 250);
     };
     load();
-    // Anything installed since the last scan.
-    api.rescan().then(load).then(() => api.findCovers(true)).catch(fail);
     api.status().then(setStatus, fail);
     const off = listen<Status>("status", (e) => {
       setStatus(e.payload);
@@ -89,6 +88,25 @@ export default function App() {
       removeEventListener("focus", load);
     };
   }, [load, fail]);
+
+  // Now, and after every scan.
+  const lastScan = status?.lastScan;
+  useEffect(() => {
+    if (lastScan === undefined) return;
+    load().then(() => api.findCovers(true)).catch(fail);
+  }, [lastScan, load, fail]);
+
+  // A clicked game stays for a while, or until the window is opened again.
+  useEffect(() => {
+    if (!stopped) return;
+    const go = () => setStopped(false);
+    const t = setTimeout(go, STAY);
+    const off = shownWindow.onChange(() => shownWindow.visible() && go());
+    return () => {
+      clearTimeout(t);
+      off();
+    };
+  }, [stopped]);
 
   useEffect(() => {
     if (!toast) return;
@@ -140,7 +158,10 @@ export default function App() {
   const recent = useMemo(() => shelf(all, playing), [all, playing]);
   // A game starting or stopping takes over again.
   const front = playing.map((p) => p.id).join();
-  useEffect(() => setPicked(null), [front]);
+  useEffect(() => {
+    setPicked(null);
+    setStopped(false);
+  }, [front]);
   const featured = recent.find((g) => g.id === picked) ?? recent[0];
   // Gone from the list means ignored or uninstalled, which also closes its page.
   const opened = all.find((g) => g.id === openId);
@@ -290,12 +311,12 @@ export default function App() {
             sinceOf={(g) => now.find((l) => l.game.id === g.id)?.since}
             startingId={justStarted}
             rotate={rotate && !noMotion}
-            stopped={stopped}
+            stopped={stopped !== false}
             busy={!!(menu || dialog || choosing || coverFor || opened)}
             onNext={setPicked}
             onFeature={(g) => {
               setPicked(g.id);
-              setStopped(true);
+              setStopped(Date.now());
             }}
             onOpen={(g) => setOpenId(g.id)}
             onPlay={(g) => {
@@ -420,6 +441,7 @@ export default function App() {
         />
       )}
       {dialog === "settings" && <Settings
+        scan={status}
         names={names}
         onNames={(on) => {
           setNames(on);

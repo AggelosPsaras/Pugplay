@@ -188,6 +188,16 @@ impl Db {
         self.0.execute("INSERT OR REPLACE INTO settings VALUES(?1, ?2)", [key, value])?;
         Ok(())
     }
+
+    /// When a scan for installed games last finished.
+    pub fn last_scan(&self) -> Option<i64> {
+        self.setting("last_scan").ok()??.parse().ok()
+    }
+
+    pub fn set_last_scan(&self, at: i64) -> Result<()> {
+        self.set_setting("last_scan", &at.to_string())
+    }
+
     pub fn memory() -> Result<Db> {
         Self::init(Connection::open_in_memory()?)
     }

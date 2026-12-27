@@ -1,7 +1,8 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Game, type Ignored } from "./api";
+import { api, type Game, type Ignored, type Scan } from "./api";
 import { Close } from "./Icons";
+import { scanText } from "./time";
 
 function Dialog({ title, wide, onClose, children }: {
   title: string;
@@ -219,7 +220,8 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
-export function Settings({ names, onNames, rotate, noMotion, onRotate, onClose, onChanged, onError }: {
+export function Settings({ scan, names, onNames, rotate, noMotion, onRotate, onClose, onChanged, onError }: {
+  scan: Scan | null;
   names: boolean;
   onNames: (on: boolean) => void;
   rotate: boolean;
@@ -231,12 +233,18 @@ export function Settings({ names, onNames, rotate, noMotion, onRotate, onClose, 
 }) {
   const [auto, setAuto] = useState<boolean | null>(null);
   const [ignored, setIgnored] = useState<Ignored[]>([]);
-  const [scanning, setScanning] = useState(false);
+  const [now, setNow] = useState(Date.now);
   const load = () => api.ignored().then(setIgnored, onError);
   useEffect(() => {
     api.autostart().then(setAuto, onError);
     load();
   }, []);
+  // Keeps "min ago" right while this stays open.
+  useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, [scan?.lastScan]);
 
   return (
     <Dialog title="Settings" onClose={onClose}>
@@ -273,17 +281,15 @@ export function Settings({ names, onNames, rotate, noMotion, onRotate, onClose, 
       <div className="row">
         <span>
           Installed games
-          <small>Checked automatically every few minutes</small>
+          <small>Checked when you open PugPlay and after you play</small>
+          <small role="status">{scan?.scanWaiting ? "Will scan when your game closes" : scanText(scan?.lastScan ?? null, now)}</small>
         </span>
         <button
           className="quiet"
-          disabled={scanning}
-          onClick={() => {
-            setScanning(true);
-            api.rescan().then(onChanged, onError).finally(() => setScanning(false));
-          }}
+          disabled={!scan || scan.scanning || scan.scanWaiting}
+          onClick={() => void api.rescan().catch(onError)}
         >
-          {scanning ? "Scanning" : "Scan now"}
+          {scan?.scanning ? "Scanning" : "Scan now"}
         </button>
       </div>
       <h3>Ignored games</h3>

@@ -29,6 +29,7 @@ impl Store {
 /// Shows the window, building it if it was closed. Closing destroys it, so
 /// only the tracker is left running while you play.
 fn show(app: &AppHandle) {
+    app.state::<tracking::Tracking>().opened();
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -115,7 +116,6 @@ fn main() {
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             commands::library,
-            commands::rescan,
             commands::play,
             commands::minecraft_launchers,
             commands::set_minecraft_launcher,
@@ -139,6 +139,7 @@ fn main() {
             sizes::refresh_size,
             sizes::choose_folder,
             sizes::storage,
+            tracking::rescan,
             tracking::status,
             visible::visible,
         ])

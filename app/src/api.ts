@@ -26,7 +26,9 @@ export type Drive = { name: string; label: string; total: number; free: number }
 /** `since` is when the session timer counts from, in Unix seconds. */
 export type Running = { id: string; since: number };
 
-export type Status = { tracking: boolean; playing: Running[]; client: string[]; error: string | null };
+export type Status = { tracking: boolean; playing: Running[]; client: string[]; error: string | null } & Scan;
+/** `lastScan` is in Unix seconds. `scanWaiting` means one is due, but a game is running. */
+export type Scan = { scanning: boolean; scanWaiting: boolean; lastScan: number | null };
 export type Ignored = [id: string, name: string, store: string];
 
 export const api = {

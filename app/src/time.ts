@@ -16,3 +16,13 @@ export function ago(unix: number): string {
   if (days < 30) return `${days} days ago`;
   return then.toLocaleDateString(undefined, { month: "short", year: "numeric" });
 }
+
+/** When the last scan ran. `now` is in milliseconds. */
+export function scanText(lastScan: number | null, now: number): string {
+  if (!lastScan) return "Not scanned yet";
+  const m = Math.max(0, Math.floor((now / 1000 - lastScan) / 60));
+  if (m < 1) return "Last scan: just now";
+  if (m < 60) return `Last scan: ${m} min ago`;
+  if (m < 24 * 60) return `Last scan: ${Math.floor(m / 60)} h ago`;
+  return `Last scan: ${ago(lastScan).toLowerCase()}`;
+}
