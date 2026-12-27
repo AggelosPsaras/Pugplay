@@ -1,8 +1,9 @@
+use crate::minecraft;
 use crate::model::{Detect, Game};
 use crate::tracker::Event;
 use chrono::{Local, TimeZone};
-use rusqlite::{params, Connection, OptionalExtension, Result};
-use std::collections::HashMap;
+use rusqlite::{params, Connection, OptionalExtension, Result, TransactionBehavior};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// Reopening a game (or restarting the tracker) this soon continues the session.
@@ -48,7 +49,104 @@ pub fn local_day(ts: i64) -> String {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
-        Self::init(Connection::open(path)?)
+        let mut db = Self::init(Connection::open(path)?)?;
+        db.upgrade(path);
+        Ok(db)
+    }
+
+    /// Instances used to be separate games. If any are left, back up and then
+    /// merge them. Should either fail, nothing changes and the next start tries again.
+    fn upgrade(&mut self, path: &Path) {
+        if !self.old_minecraft().is_ok_and(|ids| !ids.is_empty()) {
+            return;
+        }
+        let name = |n: u32| path.with_file_name(format!("pugplay-before-minecraft-{n}.db"));
+        let Some(copy) = (1..100).map(name).find(|p| !p.exists()) else { return };
+        if self.0.execute("VACUUM INTO ?1", [copy.to_string_lossy()]).is_ok() && self.merge_minecraft().is_err() {
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    fn old_minecraft(&self) -> Result<Vec<String>> {
+        let mut q =
+            self.0.prepare("SELECT id FROM games WHERE store IN ('Modrinth', 'CurseForge') OR id = 'minecraft:other'")?;
+        let r = q.query_map([], |r| r.get(0))?;
+        r.collect()
+    }
+
+    /// Moves everything from the old entries into the one Minecraft game.
+    /// Sessions that overlap become one, and their time can't exceed the clock.
+    pub fn merge_minecraft(&mut self) -> Result<()> {
+        const OLD: &str = "(SELECT id FROM games WHERE store IN ('Modrinth', 'CurseForge') OR id = 'minecraft:other')";
+        let tx = self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            &format!(
+                "INSERT OR IGNORE INTO games(id, name, store, detect_kind, detect_path, installed, ignored)
+                 SELECT ?1, 'Minecraft', 'Minecraft', 'minecraft', '', 0, COALESCE(MIN(ignored), 0) FROM games WHERE id IN {OLD}"
+            ),
+            [minecraft::ID],
+        )?;
+        let all: Vec<(i64, i64, i64)> = tx
+            .prepare(&format!(
+                "SELECT id, started_at, ended_at FROM sessions WHERE game_id = ?1 OR game_id IN {OLD} ORDER BY started_at, id"
+            ))?
+            .query_map([minecraft::ID], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_>>()?;
+        let mut groups: Vec<(i64, i64, Vec<i64>)> = vec![];
+        for (id, start, end) in all {
+            match groups.last_mut() {
+                Some((_, last, ids)) if start < *last => {
+                    *last = end.max(*last);
+                    ids.push(id);
+                }
+                _ => groups.push((start, end, vec![id])),
+            }
+        }
+        for (start, end, ids) in groups {
+            // The smallest id stays, so newer sessions still have larger ones.
+            let keep = *ids.iter().min().unwrap();
+            tx.execute("UPDATE sessions SET game_id = ?2, started_at = ?3, ended_at = ?4 WHERE id = ?1", params![keep, minecraft::ID, start, end])?;
+            if ids.len() == 1 {
+                continue;
+            }
+            let mut days: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+            for id in &ids {
+                let mut q = tx.prepare("SELECT day, open_secs, active_secs FROM session_days WHERE session_id = ?1")?;
+                for r in q.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+                    let (day, open, active): (String, i64, i64) = r?;
+                    let d = days.entry(day).or_default();
+                    *d = (d.0 + open, d.1 + active);
+                }
+                tx.execute("DELETE FROM session_days WHERE session_id = ?1", [id])?;
+                if *id != keep {
+                    tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+                }
+            }
+            let clock = split_days(start, end);
+            for (day, (open, active)) in days {
+                let open = open.min(clock.get(&day).copied().unwrap_or(0));
+                tx.execute("INSERT INTO session_days VALUES(?1, ?2, ?3, ?4)", params![keep, day, open, active.min(open)])?;
+            }
+        }
+        for sql in [
+            "INSERT OR IGNORE INTO covers SELECT ?1, file, custom FROM covers WHERE game_id IN OLD ORDER BY rowid DESC LIMIT 1",
+            "INSERT OR IGNORE INTO art SELECT ?1, cover, banner, checked FROM art WHERE game_id IN OLD AND cover IS NOT NULL LIMIT 1",
+            "DELETE FROM covers WHERE game_id IN OLD AND game_id <> ?1",
+            "DELETE FROM art WHERE game_id IN OLD AND game_id <> ?1",
+            "DELETE FROM games WHERE id IN OLD AND id <> ?1",
+        ] {
+            tx.execute(&sql.replace("OLD", OLD), [minecraft::ID])?;
+        }
+        tx.commit()
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.0.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO settings VALUES(?1, ?2)", [key, value])?;
+        Ok(())
     }
     pub fn memory() -> Result<Db> {
         Self::init(Connection::open_in_memory()?)
@@ -85,6 +183,7 @@ impl Db {
                PRIMARY KEY(session_id, day));
              CREATE TABLE IF NOT EXISTS covers(
                game_id TEXT PRIMARY KEY REFERENCES games(id), file TEXT NOT NULL, custom INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              -- Pictures found automatically. A custom cover goes before these.
              CREATE TABLE IF NOT EXISTS art(
                game_id TEXT PRIMARY KEY REFERENCES games(id), cover TEXT, banner TEXT, checked INTEGER NOT NULL);",
@@ -281,6 +380,23 @@ impl Db {
         let r = q.query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?;
         r.collect()
     }
+}
+
+/// Seconds of a stretch of time that fall on each local day.
+fn split_days(start: i64, end: i64) -> BTreeMap<String, i64> {
+    let mut out = BTreeMap::new();
+    let mut t = start;
+    while t < end {
+        let midnight = Local
+            .timestamp_opt(t, 0)
+            .single()
+            .and_then(|d| d.date_naive().succ_opt()?.and_hms_opt(0, 0, 0)?.and_local_timezone(Local).earliest())
+            .map_or(end, |d| d.timestamp());
+        let next = midnight.clamp(t + 1, end);
+        *out.entry(local_day(t)).or_insert(0) += next - t;
+        t = next;
+    }
+    out
 }
 
 fn upsert(c: &Connection, g: &Game) -> Result<()> {

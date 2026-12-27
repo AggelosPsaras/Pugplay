@@ -212,12 +212,9 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
-/// What to search for. Instance names are the player's own, so they stay on this PC.
+/// What to search for.
 pub fn query(g: &Game) -> Query {
-    let name = match g.store.as_str() {
-        "Modrinth" | "CurseForge" | "Minecraft" => "Minecraft".into(),
-        _ => g.name.replace(['®', '™', '©'], "").split_whitespace().collect::<Vec<_>>().join(" "),
-    };
+    let name = g.name.replace(['®', '™', '©'], "").split_whitespace().collect::<Vec<_>>().join(" ");
     Query { steam_id: g.id.strip_prefix("steam:").map(String::from), name }
 }
 

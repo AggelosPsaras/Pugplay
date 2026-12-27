@@ -5,7 +5,7 @@ use crate::Store;
 use pugplay::covers::{self, CoverProvider, Finder, Shape, SteamGridDb};
 use pugplay::launchers::{self, Opened};
 use pugplay::model::{Detect, Game};
-use pugplay::{matcher, scan, win};
+use pugplay::{matcher, minecraft, scan, win};
 use serde::Serialize;
 use std::path::Path;
 use tauri::ipc::Response;
@@ -36,7 +36,7 @@ pub struct Item {
     played: i64,
     last_played: i64,
     direct: bool,
-    /// What opens when the game can't be started directly.
+    /// What opens when the game can't be started directly. Empty if Minecraft's isn't chosen yet.
     launcher: String,
     has_folder: bool,
     cover: Option<String>,
@@ -48,6 +48,7 @@ pub struct Item {
 #[tauri::command(async)]
 pub fn library(s: State<Store>) -> Res<Vec<Item>> {
     let entries = s.db().library().map_err(text)?;
+    let mc = if entries.iter().any(|e| e.game.id == minecraft::ID) { minecraft_launcher(&s)? } else { None };
     let file = |f: String| Some(s.covers.join(f)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
     Ok(entries
         .into_iter()
@@ -55,7 +56,11 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
             played: e.active + e.game.prior_minutes * 60,
             last_played: e.last_played,
             direct: launchers::direct(&e.game),
-            launcher: launchers::launcher(&e.game.store).0.to_string(),
+            launcher: if e.game.id == minecraft::ID {
+                mc.as_ref().map(|l| l.name.clone()).unwrap_or_default()
+            } else {
+                launchers::launcher_name(&e.game.store).to_string()
+            },
             has_folder: launchers::folder(&e.game).is_some(),
             custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
             cover: e.cover.and_then(|c| file(c.0)),
@@ -80,13 +85,47 @@ fn game(s: &Store, id: &str) -> Res<Game> {
     games.into_iter().find(|g| g.id == id).ok_or_else(|| "That game is no longer installed".into())
 }
 
-/// The launcher's name if only that could be opened, or nothing if the game itself is starting.
+fn minecraft_launcher(s: &Store) -> Res<Option<minecraft::Launcher>> {
+    let saved = s.db().setting(minecraft::SETTING).map_err(text)?;
+    Ok(minecraft::choose(saved.as_deref(), &minecraft::installed()))
+}
+
+#[derive(Serialize)]
+pub struct Played {
+    /// Set if only the launcher could be opened.
+    launcher: Option<String>,
+    /// Nothing opened: a Minecraft launcher has to be chosen first.
+    choose: bool,
+}
+
 #[tauri::command(async)]
-pub fn play(s: State<Store>, id: String) -> Res<Option<String>> {
-    Ok(match launchers::play(&game(&s, &id)?)? {
-        Opened::Game => None,
-        Opened::Launcher(l) => Some(l),
+pub fn play(s: State<Store>, id: String) -> Res<Played> {
+    let g = game(&s, &id)?;
+    let mc = if g.id == minecraft::ID { minecraft_launcher(&s)? } else { None };
+    Ok(match launchers::play(&g, mc)? {
+        Opened::Game => Played { launcher: None, choose: false },
+        Opened::Launcher(l) => Played { launcher: Some(l), choose: false },
+        Opened::Choose => Played { launcher: None, choose: true },
     })
+}
+
+/// Installed Minecraft launchers as (key, name), and the key of the one in use.
+#[tauri::command(async)]
+pub fn minecraft_launchers(s: State<Store>) -> Res<(Vec<(String, String)>, Option<String>)> {
+    let now = minecraft_launcher(&s)?;
+    let mut all = minecraft::installed();
+    if let Some(l) = now.iter().find(|l| l.key.starts_with("exe:")) {
+        all.push(l.clone());
+    }
+    Ok((all.into_iter().map(|l| (l.key, l.name)).collect(), now.map(|l| l.key)))
+}
+
+/// Remembers a launcher by its key, or "exe:" and a path. Returns its name.
+#[tauri::command(async)]
+pub fn set_minecraft_launcher(s: State<Store>, key: String) -> Res<String> {
+    let l = minecraft::by_key(&key, &minecraft::installed()).ok_or("Choose a launcher's .exe file")?;
+    s.db().set_setting(minecraft::SETTING, &l.key).map_err(text)?;
+    Ok(l.name)
 }
 
 #[tauri::command(async)]

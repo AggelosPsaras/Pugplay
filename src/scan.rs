@@ -205,78 +205,8 @@ pub fn hoyo_game(biz: &str, dir: &str, launcher_dir: Option<&str>) -> Game {
 
 // ------------------------------------------------- Minecraft, Roblox, Play
 
-pub fn curseforge(home: &Path, appdata: &Path) -> Vec<Game> {
-    let mut roots = vec![home.join("curseforge/minecraft")];
-    // A custom folder, if one was chosen in CurseForge's settings.
-    if let Some(v) = read(&appdata.join("CurseForge/storage.json"))
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-    {
-        let s = &v["minecraft-settings"];
-        let inner = s.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).unwrap_or(s.clone());
-        if let Some(p) = inner["minecraftRoot"].as_str() {
-            roots.insert(0, p.into());
-        }
-    }
-    let mut out = vec![];
-    for root in roots {
-        for d in subdirs(&root.join("Instances")) {
-            let Some(t) = read(&d.join("minecraftinstance.json")) else { continue };
-            let name = serde_json::from_str::<Value>(&t)
-                .ok()
-                .and_then(|v| v["name"].as_str().map(str::to_string))
-                .unwrap_or_else(|| file_name(&d));
-            out.push(Game::new("CurseForge", &file_name(&d), &format!("Minecraft: {name}"), Detect::JavaInstance(d)));
-        }
-    }
-    out
-}
-
-pub fn modrinth(appdata: &Path) -> Vec<Game> {
-    let mut out = vec![];
-    for app in ["ModrinthApp", "com.modrinth.theseus"] {
-        let root = appdata.join(app);
-        let (custom, names) = modrinth_db(&root.join("app.db")).unwrap_or_default();
-        for d in subdirs(&custom.unwrap_or(root).join("profiles")) {
-            let folder = file_name(&d);
-            // Two instances can share a name, but never a folder.
-            let name = names
-                .get(&folder)
-                .filter(|n| names.values().filter(|o| o == n).count() == 1)
-                .unwrap_or(&folder);
-            out.push(Game::new("Modrinth", &folder, &format!("Minecraft: {name}"), Detect::JavaInstance(d)));
-        }
-    }
-    out
-}
-
-/// The custom data folder, if any, and the name shown for each instance folder.
-/// Opened read-only. Without it, folder names are used instead.
-fn modrinth_db(file: &Path) -> Option<(Option<PathBuf>, HashMap<String, String>)> {
-    use rusqlite::{Connection, OpenFlags};
-    let c = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    c.busy_timeout(std::time::Duration::from_secs(1)).ok()?;
-    let custom = c
-        .query_row("SELECT custom_dir FROM settings", [], |r| r.get::<_, Option<String>>(0))
-        .ok()
-        .flatten()
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from);
-    // The table was called "profiles" in older versions of the app.
-    let names = ["instances", "profiles"]
-        .iter()
-        .find_map(|t| {
-            let mut q = c.prepare(&format!("SELECT path, name FROM {t}")).ok()?;
-            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
-            Some(rows.flatten().collect())
-        })
-        .unwrap_or_default();
-    Some((custom, names))
-}
-
-/// Catches Minecraft started any other way, such as the official launcher.
-/// Being the shortest match, it loses to every specific instance.
-pub fn other_minecraft() -> Game {
-    Game::new("Minecraft", "other", "Minecraft (other)", Detect::JavaInstance("--gameDir".into()))
+pub fn minecraft(appdata: &Path) -> Game {
+    Game::new("Minecraft", "game", "Minecraft", Detect::Minecraft(appdata.join(".minecraft")))
 }
 
 pub fn roblox(localappdata: &Path) -> Vec<Game> {
@@ -381,10 +311,8 @@ pub fn scan_all() -> Vec<Game> {
         }
     }
 
-    all.extend(modrinth(&appdata));
-    all.extend(curseforge(&env("USERPROFILE"), &appdata));
-    if appdata.join(".minecraft").is_dir() || all.iter().any(|g| matches!(g.detect, Detect::JavaInstance(_))) {
-        all.push(other_minecraft());
+    if !crate::minecraft::installed().is_empty() {
+        all.push(minecraft(&appdata));
     }
     all.extend(roblox(&local));
     all.extend(google_play(&env("ProgramFiles")));

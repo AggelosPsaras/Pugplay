@@ -83,6 +83,41 @@ function Thumb({ url, label, disabled, onPick }: { url: string; label: string; d
   );
 }
 
+export function LauncherPicker({ onClose, onChosen }: { onClose: () => void; onChosen: (name: string) => void }) {
+  const [list, setList] = useState<[string, string][]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const failed = (e: unknown) => setError(String(e));
+  useEffect(() => {
+    api.minecraftLaunchers().then(([all, now]) => {
+      setList(all);
+      setCurrent(now);
+    }, failed);
+  }, []);
+  const use = (key: string) => api.setMinecraftLauncher(key).then(onChosen, failed);
+
+  async function another() {
+    const f = await open({ title: "Choose a Minecraft launcher", filters: [{ name: "Programs", extensions: ["exe"] }] });
+    if (f) await use(`exe:${f}`);
+  }
+
+  return (
+    <Dialog title="Open Minecraft with" onClose={onClose}>
+      <div className="choices">
+        {list.map(([key, name]) => (
+          <button key={key} onClick={() => use(key)}>
+            {name}
+            {key === current && <small>In use</small>}
+          </button>
+        ))}
+        <button onClick={() => void another().catch(failed)}>Choose another...</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <p className="muted">PugPlay remembers this. Right-click Minecraft to change it.</p>
+    </Dialog>
+  );
+}
+
 export function CoverPicker({ game, onClose, onDone }: { game: Game; onClose: () => void; onDone: () => void }) {
   const [options, setOptions] = useState<[string, string][] | null | undefined>();
   const [error, setError] = useState("");
@@ -162,7 +197,7 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
     <>
       <h3>Covers from SteamGridDB</h3>
       <p className="muted">
-        Fills in covers Steam doesn't have. PugPlay sends the names of those games, and just "Minecraft" for instances.
+        Fills in covers Steam doesn't have. PugPlay sends the names of those games.
       </p>
       {saved ? (
         <div className="row">

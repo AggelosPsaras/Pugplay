@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ago, api, coverUrl, duration, plain, shortName, type Game, type Status } from "./api";
-import { AddGame, CoverPicker, Settings } from "./Dialogs";
+import { ago, api, coverUrl, duration, isMinecraft, plain, type Game, type Status } from "./api";
+import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
 import { GamePage } from "./GamePage";
 import { Plus, Search, Sliders } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
@@ -29,6 +29,8 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  // Set while choosing a Minecraft launcher; `start` opens it afterwards.
+  const [choosing, setChoosing] = useState<{ game: Game; start: boolean } | null>(null);
   const [coverFor, setCoverFor] = useState<Game | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const starting = useRef(new Map<string, number>());
@@ -120,8 +122,14 @@ export default function App() {
     if (now - (starting.current.get(g.id) ?? 0) < 4000) return;
     starting.current.set(g.id, now);
     api.play(g.id).then(
-      (launcher) =>
-        setToast({ text: launcher ? `Opened ${launcher}. Press play there to start ${g.name}.` : `Starting ${g.name}` }),
+      ({ launcher, choose }) => {
+        if (choose) {
+          starting.current.delete(g.id);
+          setChoosing({ game: g, start: true });
+        } else {
+          setToast({ text: launcher ? `Opened ${launcher}. Press play there to start ${g.name}.` : `Starting ${g.name}` });
+        }
+      },
       fail,
     );
   }
@@ -145,6 +153,7 @@ export default function App() {
 
   function actionsFor(g: Game): MenuItem[] {
     const items: MenuItem[] = [];
+    if (isMinecraft(g)) items.push({ label: "Change launcher", run: () => setChoosing({ game: g, start: false }) });
     if (g.hasFolder) items.push({ label: "Open install folder", run: () => void api.openFolder(g.id).catch(fail) });
     items.push({ label: "Set custom cover", run: () => setCoverFor(g) });
     // A custom cover stays until it is removed, so there is nothing to refresh.
@@ -263,6 +272,17 @@ export default function App() {
           }}
         />
       )}
+      {choosing && (
+        <LauncherPicker
+          onClose={() => setChoosing(null)}
+          onChosen={(name) => {
+            setChoosing(null);
+            load();
+            if (choosing.start) play(choosing.game);
+            else setToast({ text: `Minecraft now opens with ${name}` });
+          }}
+        />
+      )}
       {coverFor && (
         <CoverPicker
           game={coverFor}
@@ -302,7 +322,7 @@ function Card({ game: g, wide, playing, onOpen, onMenu }: {
   onOpen: () => void;
   onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const name = shortName(g);
+  const name = g.name;
   // The player's own cover always comes first, even cropped to a wide tile.
   const art = wide && !g.customCover ? (g.banner ?? g.cover) : g.cover;
   return (

@@ -21,7 +21,7 @@ mod app {
     use pugplay::{
         db::{local_day, Db},
         launchers::{self, Opened},
-        matcher,
+        matcher, minecraft,
         model::{Detect, Game},
         runner::{self, Note},
         scan, win,
@@ -134,9 +134,10 @@ PugPlay - every launcher, one playtime tracker
         match hits.as_slice() {
             [] => Err(format!("no game matches '{query}'").into()),
             [g] => {
-                match launchers::play(g)? {
+                match launchers::play(g, minecraft::choose(db.setting(minecraft::SETTING)?.as_deref(), &minecraft::installed()))? {
                     Opened::Game => println!("Starting {}", g.name),
                     Opened::Launcher(l) => println!("Opened {l}. Start {} from there.", g.name),
+                    Opened::Choose => println!("Choose a launcher for {} in the PugPlay app first.", g.name),
                 }
                 Ok(())
             }

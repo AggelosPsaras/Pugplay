@@ -1,7 +1,8 @@
-//! All Windows calls. The tracker only asks for each program's path (and the
-//! command line of Java programs). It never opens or reads a game's memory.
+//! All Windows calls. The tracker only asks for each program's path (and, for
+//! Java programs, whether the command line is Minecraft's). It never opens or reads a game's memory.
 
 use crate::matcher::Proc;
+use crate::minecraft::is_game;
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
 use windows_sys::Win32::Foundation::*;
@@ -32,7 +33,7 @@ pub fn processes() -> Vec<Proc> {
         while ok != 0 {
             let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
             let name = String::from_utf16_lossy(&e.szExeFile[..n]);
-            let (mut path, mut cmdline) = (None, None);
+            let (mut path, mut minecraft) = (None, false);
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, e.th32ProcessID);
             if !h.is_null() {
                 let mut buf = [0u16; 2048];
@@ -41,11 +42,11 @@ pub fn processes() -> Vec<Proc> {
                     path = Some(long_path(String::from_utf16_lossy(&buf[..len as usize])));
                 }
                 if name.eq_ignore_ascii_case("javaw.exe") || name.eq_ignore_ascii_case("java.exe") {
-                    cmdline = command_line(h);
+                    minecraft = command_line(h).is_some_and(|c| is_game(&c));
                 }
                 CloseHandle(h);
             }
-            out.push(Proc { pid: e.th32ProcessID, name, path, cmdline });
+            out.push(Proc { pid: e.th32ProcessID, name, path, minecraft });
             ok = Process32NextW(snap, &mut e);
         }
         CloseHandle(snap);
@@ -64,6 +65,7 @@ fn long_path(p: String) -> String {
     if n == 0 || n > buf.len() { p } else { String::from_utf16_lossy(&buf[..n]) }
 }
 
+/// Can hold a login token: never save, print or pass this on.
 unsafe fn command_line(h: HANDLE) -> Option<String> {
     const PROCESS_COMMAND_LINE: i32 = 60;
     let mut need = 0u32;

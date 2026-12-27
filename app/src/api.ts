@@ -14,13 +14,17 @@ export type Game = {
   customCover: boolean;
 };
 
+export const isMinecraft = (g: Game) => g.id === "minecraft:game";
+
 export type Status = { tracking: boolean; playing: string[]; error: string | null };
 export type Ignored = [id: string, name: string, store: string];
 
 export const api = {
   library: () => invoke<Game[]>("library"),
   rescan: () => invoke<void>("rescan"),
-  play: (id: string) => invoke<string | null>("play", { id }),
+  play: (id: string) => invoke<{ launcher: string | null; choose: boolean }>("play", { id }),
+  minecraftLaunchers: () => invoke<[installed: [key: string, name: string][], current: string | null]>("minecraft_launchers"),
+  setMinecraftLauncher: (key: string) => invoke<string>("set_minecraft_launcher", { key }),
   addGame: (name: string, exe: string) => invoke<void>("add_game", { name, exe }),
   setIgnored: (id: string, ignored: boolean) => invoke<void>("set_ignored", { id, ignored }),
   ignored: () => invoke<Ignored[]>("ignored"),
@@ -39,9 +43,6 @@ export const api = {
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
   status: () => invoke<Status>("status"),
 };
-
-/** Modrinth and CurseForge instances already say where they're from. */
-export const shortName = (g: Game) => (g.store === "Minecraft" ? g.name : g.name.replace(/^Minecraft: /, ""));
 
 export const coverUrl = (file: string) => convertFileSrc(file);
 

@@ -6,7 +6,7 @@ Finds the games installed by every launcher on a Windows PC and tracks playtime 
 
 `pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
 
-Covers come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent (just "Minecraft" for instances). Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
+Covers come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent. Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
 
 Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
 
@@ -30,11 +30,13 @@ Only one copy tracks at a time. If the command-line version is tracking, the app
 | --- | --- | --- |
 | Steam, Epic, Ubisoft Connect, Riot | Each game | Yes |
 | HoYoPlay | Each game | Opens the game's page in HoYoPlay |
-| Modrinth, CurseForge | Each Minecraft instance | Opens the launcher |
+| Minecraft | Java from any launcher, and Bedrock, as one game | Opens the launcher you choose |
 | Roblox | Roblox as a whole | Opens Roblox |
 | Google Play Games | All games together | Opens Google Play Games |
 
 Games started through the Paradox Launcher are tracked by the store they were installed from. Add standalone ones with `pugplay add`.
+
+Minecraft appears when the Minecraft Launcher, Modrinth App, CurseForge or Prism Launcher is installed. The first time you open it, PugPlay asks which one to use.
 
 ## How tracking works
 
@@ -45,7 +47,7 @@ Every five seconds PugPlay checks which programs are running and matches them to
 - Sessions under a minute are dropped.
 - Keyboard, mouse and Xbox-compatible controllers count as input. PlayStation controllers count only through a tool that emulates an Xbox controller, such as Steam Input.
 
-PugPlay reads program paths, plus the command line of Java programs to tell Minecraft instances apart. It does not read or change game memory. Data stays in `%LOCALAPPDATA%\PugPlay\pugplay.db`.
+PugPlay reads program paths. For Java programs it also checks whether the command line is Minecraft's, and keeps only the yes or no, because that line can hold a login token. Time in a Minecraft launcher doesn't count. PugPlay does not read or change game memory. Data stays in `%LOCALAPPDATA%\PugPlay\pugplay.db`.
 
 ## Building
 
@@ -65,6 +67,7 @@ Both programs end up in `target/release`.
 | `src/matcher.rs` | Matches running programs to games |
 | `src/tracker.rs` | Turns snapshots into sessions |
 | `src/runner.rs` | The tracking loop, shared by both programs |
+| `src/minecraft.rs` | Recognises Minecraft and its launchers |
 | `src/launchers.rs` | Starts games or opens their launcher |
 | `src/covers.rs` | Finds cover art, through a `CoverProvider` |
 | `src/db.rs` | SQLite storage and statistics |

@@ -7,29 +7,28 @@ pub enum Detect {
     Folder(PathBuf),
     /// One specific program (games added by hand).
     Exe(PathBuf),
-    /// Minecraft instances share one Java program, so look for the
-    /// instance folder in its command line instead.
-    JavaInstance(PathBuf),
+    /// Minecraft, from any launcher. The path is only its usual folder.
+    Minecraft(PathBuf),
 }
 
 impl Detect {
     pub fn path(&self) -> &PathBuf {
         match self {
-            Detect::Folder(p) | Detect::Exe(p) | Detect::JavaInstance(p) => p,
+            Detect::Folder(p) | Detect::Exe(p) | Detect::Minecraft(p) => p,
         }
     }
     pub fn kind(&self) -> &'static str {
         match self {
             Detect::Folder(_) => "folder",
             Detect::Exe(_) => "exe",
-            Detect::JavaInstance(_) => "java",
+            Detect::Minecraft(_) => "minecraft",
         }
     }
     pub fn from_parts(kind: &str, path: String) -> Self {
         let p = PathBuf::from(path);
         match kind {
             "exe" => Detect::Exe(p),
-            "java" => Detect::JavaInstance(p),
+            "minecraft" => Detect::Minecraft(p),
             _ => Detect::Folder(p),
         }
     }

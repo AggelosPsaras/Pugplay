@@ -2,6 +2,7 @@ pub mod covers;
 pub mod db;
 pub mod launchers;
 pub mod matcher;
+pub mod minecraft;
 pub mod model;
 #[cfg(windows)]
 pub mod runner;

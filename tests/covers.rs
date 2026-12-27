@@ -61,8 +61,7 @@ fn finds_steam_files_then_asks_online() {
         .save_scan(&[
             game("Steam", "1", "One"),
             game("Steam", "2", "Two"),
-            game("Modrinth", "p", "Minecraft: My Private Server"),
-            game("CurseForge", "q", "Minecraft: Secret Pack"),
+            game("Minecraft", "game", "Minecraft"),
             game("Riot", "r", "Unknown Thing®"),
         ])
         .unwrap();
@@ -94,12 +93,10 @@ fn finds_steam_files_then_asks_online() {
     let good = at("good", &base);
     run(Some(good), 1_800_000_000).unwrap();
     let art = store.art().unwrap();
-    assert_eq!(saved(&art["modrinth:p"].cover), PNG);
-    assert_eq!(saved(&art["curseforge:q"].cover), PNG);
+    assert_eq!(saved(&art["minecraft:game"].cover), PNG);
     assert_eq!(art["riot:r"].cover, None, "an unrelated result must not be used");
     let seen = std::mem::take(&mut *log.lock().unwrap());
     let text = seen.join("\n");
-    assert!(!text.contains("Private") && !text.contains("Secret"), "{text}");
     assert_eq!(seen.iter().filter(|s| s.contains("autocomplete/Minecraft")).count(), 1, "{text}");
     assert!(seen.iter().filter(|s| s.starts_with("/img/")).all(|s| !s.contains("+key")), "{text}");
     assert!(text.contains("autocomplete/Unknown%20Thing +key"), "{text}");
@@ -114,7 +111,7 @@ fn finds_steam_files_then_asks_online() {
     // Choosing: safe addresses only, with a thumbnail for each.
     let games = store.games().unwrap();
     let find = |id: &str| games.iter().find(|g| g.id == id).unwrap();
-    let options = good.options(&query(find("modrinth:p")), Shape::Cover).unwrap();
+    let options = good.options(&query(find("minecraft:game")), Shape::Cover).unwrap();
     assert_eq!(options.len(), 2);
     assert!(options[0].thumb.ends_with("a-small.png") && options[1].thumb.ends_with("b.png"));
     assert!(good.download("https://evil.example/x.png").is_err());

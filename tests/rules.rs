@@ -1,10 +1,11 @@
 use pugplay::db::Db;
 use pugplay::matcher::{find, Proc};
+use pugplay::minecraft::{self, Launcher};
 use pugplay::model::{Detect, Game};
 use pugplay::scan;
 use pugplay::tracker::{Event, Snapshot, Tracker, IDLE_LIMIT};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 struct Tmp(PathBuf);
 impl Tmp {
@@ -60,7 +61,7 @@ fn epic_skips_dlc_and_engines() {
 }
 
 #[test]
-fn riot_and_minecraft() {
+fn riot_skips_uninstalled() {
     let t = Tmp::new("riot");
     t.put("Riot Games/RiotClientInstalls.json", r#"{"rc_default":"C:/Riot/RiotClientServices.exe"}"#);
     let installed = |id: &str, dir: &str| {
@@ -76,35 +77,10 @@ fn riot_and_minecraft() {
     let g = scan::riot(&t.0);
     assert_eq!(names(&g), ["Teamfight Tactics", "Teamfight Tactics (PBE)", "VALORANT"]);
     assert_eq!(g[2].launch_args, "--launch-product=valorant --launch-patchline=live");
-
-    t.put("ModrinthApp/profiles/Fabric 1.21/options.txt", "");
-    t.put("curseforge/minecraft/Instances/atm/minecraftinstance.json", r#"{"name":"All the Mods"}"#);
-    assert_eq!(names(&scan::modrinth(&t.0)), ["Minecraft: Fabric 1.21"]);
-    assert_eq!(names(&scan::curseforge(&t.0, &t.0)), ["Minecraft: All the Mods"]);
-}
-
-#[test]
-fn modrinth_uses_the_names_shown_in_the_app() {
-    let t = Tmp::new("modrinth");
-    for d in ["Old name", "Shaders", "Shaders (1)", "Unlisted"] {
-        t.put(&format!("custom/profiles/{d}/options.txt"), "");
-    }
-    t.put("ModrinthApp/x", "");
-    let c = rusqlite::Connection::open(t.0.join("ModrinthApp/app.db")).unwrap();
-    c.execute_batch(
-        "CREATE TABLE settings(custom_dir TEXT); CREATE TABLE instances(path TEXT, name TEXT);
-         INSERT INTO instances VALUES('Old name','New name'),('Shaders','Shaders'),('Shaders (1)','Shaders');",
-    ).unwrap();
-    c.execute("INSERT INTO settings VALUES(?1)", [t.0.join("custom").to_string_lossy()]).unwrap();
-    drop(c);
-    assert_eq!(
-        names(&scan::modrinth(&t.0)),
-        ["Minecraft: New name", "Minecraft: Shaders", "Minecraft: Shaders (1)", "Minecraft: Unlisted"]
-    );
 }
 
 fn p(name: &str, path: Option<&str>, cmd: Option<&str>) -> Proc {
-    Proc { pid: 1, name: name.into(), path: path.map(Into::into), cmdline: cmd.map(Into::into) }
+    Proc { pid: 1, name: name.into(), path: path.map(Into::into), minecraft: cmd.is_some_and(minecraft::is_game) }
 }
 
 #[test]
@@ -113,9 +89,7 @@ fn matching() {
     let mut games = vec![
         f("Portal", "C:/Games/Portal"),
         f("Portal 2", "C:\\Games\\Portal 2"),
-        Game::new("S", "Pack", "Pack", Detect::JavaInstance("C:\\MC\\Pack".into())),
-        Game::new("S", "Pack 2", "Pack 2", Detect::JavaInstance("C:\\MC\\Pack 2".into())),
-        scan::other_minecraft(),
+        scan::minecraft(Path::new("C:\\Data")),
         scan::hoyo_game("hk4e_global", "C:\\Genshin", None),
     ];
     let hit = |g: &[Game], x: Proc| find(&x, g).map(|g| g.name.clone());
@@ -126,15 +100,30 @@ fn matching() {
     assert_eq!(hit(&games, p("HYP.exe", Some(r"C:\Games\Portal\HYP.exe"), None)), None);
     assert_eq!(hit(&games, p("dotnet.exe", Some(r"C:\Games\Portal\dotnet\dotnet.exe"), None)).as_deref(), Some("Portal"));
     let j = |c| p("javaw.exe", Some(r"C:\java\javaw.exe"), Some(c));
-    assert_eq!(hit(&games, j(r#"javaw --gameDir "C:\MC\Pack 2" --x"#)).as_deref(), Some("Pack 2"));
-    assert_eq!(hit(&games, j(r"javaw --gameDir C:\MC\Pack --x")).as_deref(), Some("Pack"));
-    assert_eq!(hit(&games, j(r"javaw --gameDir C:\Other --x")).as_deref(), Some("Minecraft (other)"));
-    assert_eq!(hit(&games, j(r"javaw -jar ide.jar")), None);
+    // Every launcher's way of starting the game, wherever its Java lives.
+    for cmd in [
+        r#"javaw -cp x net.minecraft.client.main.Main --gameDir "C:\MC\Pack 2" --accessToken abc"#,
+        r"javaw -cp x cpw.mods.bootstraplauncher.BootstrapLauncher --gameDir C:\curseforge\Instances\a",
+        r"javaw -cp C:\M\theseus.jar com.modrinth.theseus.MinecraftLaunch net.minecraft.client.main.Main",
+        r"javaw -Djava.library.path=natives -cp C:/P/NewLaunch.jar org.prismlauncher.EntryPoint",
+    ] {
+        assert_eq!(hit(&games, j(cmd)).as_deref(), Some("Minecraft"), "{cmd}");
+    }
+    // Servers, installers and Java checks aren't the game.
+    for cmd in ["javaw -jar ide.jar", "java -jar server.jar nogui", "java -cp x net.minecraft.server.Main",
+        "java -cp theseus.jar com.modrinth.theseus.JavaInfo", "java -jar forge-1.20.1-installer.jar"] {
+        assert_eq!(hit(&games, j(cmd)), None, "{cmd}");
+    }
+    assert_eq!(hit(&games, p("Minecraft.Windows.exe", Some(r"C:\XboxGames\Minecraft for Windows\Content\Minecraft.Windows.exe"), None)).as_deref(), Some("Minecraft"));
+    // Launchers on their own don't count.
+    for exe in ["Modrinth App.exe", "CurseForge.exe", "MinecraftLauncher.exe", "Minecraft.exe", "prismlauncher.exe"] {
+        assert_eq!(hit(&games, p(exe, Some(&format!(r"C:\L\{exe}")), None)), None, "{exe}");
+    }
     // Path hidden by anti-cheat: fall back to the known program name.
     assert_eq!(hit(&games, p("GenshinImpact.exe", None, None)).as_deref(), Some("Genshin Impact"));
     // The same game in two launchers is kept once.
     games.push(f("Copy", "c:\\games\\portal\\"));
-    assert_eq!(scan::dedupe(games).len(), 6);
+    assert_eq!(scan::dedupe(games).len(), 4);
 }
 
 /// Runs the tracker every 5 seconds; `idle` and `front` describe each moment.
@@ -278,4 +267,84 @@ fn database_rules() {
     assert_eq!(db.stats("").unwrap().len(), 1);
     assert_eq!(db.set_ignored("one", true).unwrap(), 1);
     assert!(db.stats("").unwrap().is_empty());
+}
+
+#[test]
+fn choosing_a_minecraft_launcher() {
+    let l = |k: &str| Launcher { key: k.into(), name: k.into(), target: k.into(), args: String::new() };
+    let key = |saved, all: &[Launcher]| minecraft::choose(saved, all).map(|l| l.key);
+    let two = [l("official"), l("modrinth")];
+    assert_eq!(key(None, &two), None); // has to ask
+    assert_eq!(key(Some("modrinth"), &two).as_deref(), Some("modrinth"));
+    assert_eq!(key(Some("prism"), &two), None); // uninstalled: ask again
+    assert_eq!(key(None, &two[..1]).as_deref(), Some("official")); // only one: no need to ask
+    assert_eq!(key(None, &[]), None);
+    let t = Tmp::new("launcher");
+    t.put("My Launcher.exe", "");
+    let exe = format!("exe:{}", t.0.join("My Launcher.exe").display());
+    assert_eq!(minecraft::choose(Some(&exe), &two).unwrap().name, "My Launcher");
+    fs::remove_file(t.0.join("My Launcher.exe")).unwrap();
+    assert_eq!(key(Some(&exe), &two), None);
+}
+
+#[test]
+fn old_minecraft_entries_become_one() {
+    let t = Tmp::new("merge");
+    let file = t.0.join("pugplay.db");
+    drop(Db::open(&file).unwrap());
+    let c = rusqlite::Connection::open(&file).unwrap();
+    let noon = 1_800_000_000 / 86400 * 86400 + 43200; // same local day for hours around it in most time zones
+    let day = pugplay::db::local_day(noon);
+    let mut n = 0;
+    let mut session = |game: &str, from: i64, to: i64, active: i64| {
+        n += 1;
+        c.execute("INSERT INTO sessions VALUES(?1, ?2, ?3, ?4)", rusqlite::params![n, game, noon + from, noon + to]).unwrap();
+        c.execute("INSERT INTO session_days VALUES(?1, ?2, ?3, ?4)", rusqlite::params![n, day, to - from, active]).unwrap();
+    };
+    for (id, store) in [("modrinth:A", "Modrinth"), ("curseforge:B", "CurseForge"), ("minecraft:other", "Minecraft"), ("steam:1", "Steam")] {
+        c.execute("INSERT INTO games(id,name,store,detect_kind,detect_path) VALUES(?1,?1,?2,'java','x')", [id, store]).unwrap();
+    }
+    session("modrinth:A", 0, 1000, 800);
+    session("curseforge:B", 500, 1500, 900); // overlaps the first by 500 s
+    session("minecraft:other", 1500, 1600, 100); // starts just as it ends: separate
+    session("modrinth:A", 3000, 3600, 300);
+    session("steam:1", 0, 1000, 1000); // another game is left alone
+    c.execute("INSERT INTO covers VALUES('curseforge:B', 'custom-b.png', 1)", []).unwrap();
+    drop(c);
+
+    let mut db = Db::open(&file).unwrap();
+    let stats = db.stats("").unwrap();
+    let mc = stats.iter().find(|s| s.name == "Minecraft").unwrap();
+    // Union of the overlap is 1500 s open; played is capped to that.
+    assert_eq!((mc.sessions, mc.open, mc.active), (3, 1500 + 100 + 600, 1500 + 100 + 300));
+    assert_eq!(stats.len(), 2);
+    assert_eq!(stats.iter().find(|s| s.name == "steam:1").unwrap().active, 1000);
+
+    // The backup still has everything as it was, and opening again changes nothing.
+    let copy = rusqlite::Connection::open(t.0.join("pugplay-before-minecraft-1.db")).unwrap();
+    assert_eq!(copy.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
+    drop(Db::open(&file).unwrap());
+    assert!(!t.0.join("pugplay-before-minecraft-2.db").exists());
+
+    db.save_scan(&[scan::minecraft(&t.0)]).unwrap();
+    let lib = db.library().unwrap();
+    assert_eq!(lib.len(), 1);
+    assert_eq!((lib[0].game.id.as_str(), lib[0].active), (minecraft::ID, 1900));
+    assert_eq!(lib[0].cover, Some(("custom-b.png".into(), true)));
+    assert_eq!(lib[0].last_played, noon + 3600);
+
+    // Overlap across midnight: neither day may hold more time than passed on it.
+    let c = rusqlite::Connection::open(&file).unwrap();
+    let start = noon + 86400 * 10;
+    let next = pugplay::db::local_day(start + 86400);
+    c.execute("INSERT INTO games(id,name,store,detect_kind,detect_path) VALUES('modrinth:A','A','Modrinth','java','x')", []).unwrap();
+    for id in [100, 101] {
+        c.execute("INSERT INTO sessions VALUES(?1, 'modrinth:A', ?2, ?3)", [id, start, start + 86400]).unwrap();
+        for d in [pugplay::db::local_day(start), next.clone()] {
+            c.execute("INSERT INTO session_days VALUES(?1, ?2, 86400, 86400)", rusqlite::params![id, d]).unwrap();
+        }
+    }
+    db.merge_minecraft().unwrap();
+    let days = db.days(&pugplay::db::local_day(start)).unwrap();
+    assert_eq!((days.len(), days.iter().map(|d| d.1).sum::<i64>()), (2, 86400));
 }

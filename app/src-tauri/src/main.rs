@@ -113,6 +113,8 @@ fn main() {
             commands::library,
             commands::rescan,
             commands::play,
+            commands::minecraft_launchers,
+            commands::set_minecraft_launcher,
             commands::add_game,
             commands::set_ignored,
             commands::ignored,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, coverUrl, duration, shortName, type Game } from "./api";
+import { ago, coverUrl, duration, isMinecraft, type Game } from "./api";
 import { Back, Play } from "./Icons";
 import type { MenuItem } from "./Menu";
 
@@ -42,7 +42,11 @@ export function GamePage({ game: g, playing, actions, onPlay, onClose }: {
     return () => clearTimeout(t);
   }, [starting]);
 
-  const name = shortName(g);
+  const name = g.name;
+  const unchosen = isMinecraft(g) && !g.launcher;
+  const from = isMinecraft(g)
+    ? unchosen ? "Java and Bedrock" : `Opens with ${g.launcher}`
+    : g.store === "Manual" ? "Added by you" : `From ${g.launcher}`;
   return (
     <div className="page" ref={page} tabIndex={-1} role="region" aria-label={g.name}>
       <button className="back" onClick={onClose}><Back />Library</button>
@@ -52,15 +56,15 @@ export function GamePage({ game: g, playing, actions, onPlay, onClose }: {
         </div>
         <div className="about">
           <h1>{name}</h1>
-          <p className="from">{g.store === "Manual" ? "Added by you" : `From ${g.launcher}`}</p>
+          <p className="from">{from}</p>
           <div className="start">
             <button className="play" disabled={starting} onClick={() => { setStarting(true); onPlay(); }}>
               <Play />
-              {g.direct ? (starting ? "Starting" : "Play") : `Open ${g.launcher}`}
+              {g.direct ? (starting ? "Starting" : "Play") : unchosen ? "Choose a launcher" : `Open ${g.launcher}`}
             </button>
             {playing && <span className="on">Playing now</span>}
           </div>
-          {!g.direct && <p className="hint">This one can't be started from here. Press play in {g.launcher} once it opens.</p>}
+          {!g.direct && !unchosen && <p className="hint">This one can't be started from here. Press play in {g.launcher} once it opens.</p>}
           <dl>
             <div><dt>Played</dt><dd>{duration(g.played)}</dd></div>
             <div><dt>Last played</dt><dd>{ago(g.lastPlayed) || "Never"}</dd></div>
