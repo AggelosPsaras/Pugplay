@@ -1,13 +1,18 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Ignored } from "./api";
+import { api, type Game, type Ignored } from "./api";
 import { Close } from "./Icons";
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Dialog({ title, wide, onClose, children }: {
+  title: string;
+  wide?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current.close()}>
+    <dialog ref={ref} className={wide ? "wide-dialog" : undefined} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current.close()}>
       <div className="dialog-body">
         <header>
           <h2>{title}</h2>
@@ -49,6 +54,84 @@ export function AddGame({ onClose, onAdded }: { onClose: () => void; onAdded: (n
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={!exe || !name.trim()}>Add game</button>
       </form>
+    </Dialog>
+  );
+}
+
+function Thumb({ url, label, disabled, onPick }: { url: string; label: string; disabled: boolean; onPick: () => void }) {
+  const [src, setSrc] = useState("");
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    let made = "";
+    let closed = false;
+    api.coverThumb(url).then(
+      (data) => {
+        if (!closed) setSrc((made = URL.createObjectURL(new Blob([data]))));
+      },
+      () => setGone(true),
+    );
+    return () => {
+      closed = true;
+      URL.revokeObjectURL(made);
+    };
+  }, [url]);
+  if (gone) return null;
+  return (
+    <button type="button" className="face" aria-label={label} disabled={disabled || !src} onClick={onPick}>
+      {src && <img src={src} alt="" draggable={false} />}
+    </button>
+  );
+}
+
+export function CoverPicker({ game, onClose, onDone }: { game: Game; onClose: () => void; onDone: () => void }) {
+  const [options, setOptions] = useState<[string, string][] | null | undefined>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.coverOptions(game.id).then(setOptions, (e) => {
+      setOptions([]);
+      setError(String(e));
+    });
+  }, [game.id]);
+
+  function use(save: Promise<void>) {
+    setBusy(true);
+    setError("");
+    save.then(onDone, (e) => setError(String(e))).finally(() => setBusy(false));
+  }
+
+  async function file() {
+    const f = await open({
+      title: `Cover for ${game.name}`,
+      filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    if (f) use(api.setCover(game.id, f));
+  }
+
+  return (
+    <Dialog title={`Cover for ${game.name}`} wide onClose={onClose}>
+      {options === undefined && <p className="muted">Looking for covers</p>}
+      {options === null && (
+        <p className="muted">To choose from SteamGridDB, add a key under Advanced in Settings.</p>
+      )}
+      {options?.length === 0 && !error && <p className="muted">SteamGridDB has no covers for this game.</p>}
+      {options && options.length > 0 && (
+        <div className="options">
+          {options.map(([url, thumb], i) => (
+            <Thumb
+              key={url}
+              url={thumb}
+              label={`Cover ${i + 1}`}
+              disabled={busy}
+              onPick={() => use(api.chooseCover(game.id, url))}
+            />
+          ))}
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="quiet from-file" disabled={busy} onClick={() => void file().catch((e) => setError(String(e)))}>
+        Choose a file
+      </button>
     </Dialog>
   );
 }
@@ -149,7 +232,6 @@ export function Settings({ onClose, onChanged, onError }: {
           {scanning ? "Scanning" : "Scan now"}
         </button>
       </div>
-      <CoverKey onError={onError} />
       <h3>Ignored games</h3>
       {ignored.length === 0 && <p className="muted">None. Right-click a game to leave it out.</p>}
       <ul className="ignored">
@@ -165,6 +247,10 @@ export function Settings({ onClose, onChanged, onError }: {
           </li>
         ))}
       </ul>
+      <details>
+        <summary>Advanced</summary>
+        <CoverKey onError={onError} />
+      </details>
     </Dialog>
   );
 }

@@ -96,6 +96,12 @@ dd { margin: 2px 0 0; font: 650 22px var(--display); letter-spacing: -.02em; }
 .menu button:hover, .menu button:focus { background: #3a332e; outline: 0; }
 
 dialog { margin: auto; width: min(460px, calc(100vw - 40px)); max-height: 80vh; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text); }
+.wide-dialog { width: min(760px, calc(100vw - 40px)); }
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+.options .face:hover:enabled, .options .face:focus-visible { box-shadow: 0 0 0 2px var(--fawn); }
+.from-file { margin-top: 16px; }
+details { margin-top: 20px; }
+summary { cursor: pointer; font-weight: 600; }
 dialog::backdrop { background: #0009; }
 .dialog-body { padding: 22px 24px 24px; }
 dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }

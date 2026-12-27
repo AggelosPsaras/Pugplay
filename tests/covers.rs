@@ -1,12 +1,13 @@
 //! Cover lookup against a small stand-in for SteamGridDB.
 
-use pugplay::covers::{find_all, Error, SteamGridDb};
+use pugplay::covers::{query, same_game, CoverProvider, Error, Finder, Shape, SteamGridDb};
 use pugplay::db::Db;
 use pugplay::model::{Detect, Game};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
+const JPG: &[u8] = &[0xFF, 0xD8, 0xFF, 1];
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 1, 2, 3];
 
 /// Answers like SteamGridDB and records each request, with whether the key came along.
@@ -31,7 +32,7 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
             } else if path.starts_with("/search/") {
                 (200, br#"{"data":[{"id":9,"name":"Something Else"}]}"#.to_vec())
             } else if path.starts_with("/grids/game/2") {
-                (200, format!(r#"{{"data":[{{"url":"https://evil.example/x.png"}},{{"url":"{b}/img/a.png"}}]}}"#).into_bytes())
+                (200, format!(r#"{{"data":[{{"url":"https://evil.example/x.png"}},{{"url":"{b}/img/a.png","thumb":"{b}/img/a-small.png"}},{{"url":"{b}/img/b.png"}}]}}"#).into_bytes())
             } else {
                 (404, b"{}".to_vec())
             };
@@ -49,10 +50,10 @@ fn finds_steam_files_then_asks_online() {
     std::fs::create_dir_all(&covers).unwrap();
     std::fs::create_dir_all(cache.join("1")).unwrap();
     std::fs::create_dir_all(cache.join("2/abc")).unwrap();
-    std::fs::write(cache.join("1/library_600x900.jpg"), "old layout").unwrap();
-    std::fs::write(cache.join("1/header.jpg"), "h").unwrap();
-    std::fs::write(cache.join("2/abc/library_capsule.jpg"), "new layout").unwrap();
-    std::fs::write(cache.join("2/abc/library_header.jpg"), "h").unwrap();
+    std::fs::write(cache.join("1/library_600x900.jpg"), JPG).unwrap();
+    std::fs::write(cache.join("1/header.jpg"), JPG).unwrap();
+    std::fs::write(cache.join("2/abc/library_capsule.jpg"), JPG).unwrap();
+    std::fs::write(cache.join("2/abc/library_header.jpg"), JPG).unwrap();
 
     let game = |store: &str, key: &str, name: &str| Game::new(store, key, name, Detect::Folder(format!("C:\\{key}").into()));
     let mut store = Db::memory().unwrap();
@@ -67,23 +68,34 @@ fn finds_steam_files_then_asks_online() {
         .unwrap();
     let db = |f: &mut dyn FnMut(&Db)| f(&store);
     let steam = t.join("steam");
-    let run = |online: Option<&SteamGridDb>, now| find_all(&db, &covers, Some(&steam), online, now, &|| {});
+    let finder = |online: Option<&'static SteamGridDb>, now| Finder {
+        db: &db,
+        dir: &covers,
+        steam: Some(&steam),
+        online: online.map(|o| o as &dyn CoverProvider),
+        now,
+    };
+    let run = |online, now| finder(online, now).find_all(&|| {});
+    let at = |key: &str, base: &str| -> &'static SteamGridDb { Box::leak(Box::new(SteamGridDb::at(base, key))) };
     let (base, log) = server();
 
     // Without a key nothing goes online.
     run(None, 1_800_000_000).unwrap();
     assert!(log.lock().unwrap().is_empty());
-    assert_eq!(std::fs::read_to_string(covers.join("steam-2.jpg")).unwrap(), "new layout");
-    assert_eq!(store.art().unwrap()["steam:1"].banner.as_deref(), Some("steam-1-wide.jpg"));
+    let saved = |f: &Option<String>| std::fs::read(covers.join(f.as_ref().unwrap())).unwrap();
+    for id in ["steam:1", "steam:2"] {
+        let a = &store.art().unwrap()[id];
+        assert_eq!((saved(&a.cover), saved(&a.banner)), (JPG.to_vec(), JPG.to_vec()));
+    }
 
-    assert_eq!(run(Some(&SteamGridDb::at(&base, "bad")), 1_800_000_000), Err(Error::BadKey));
+    assert_eq!(run(Some(at("bad", &base)), 1_800_000_000), Err(Error::BadKey));
     log.lock().unwrap().clear();
 
-    let good = SteamGridDb::at(&base, "good");
-    run(Some(&good), 1_800_000_000).unwrap();
+    let good = at("good", &base);
+    run(Some(good), 1_800_000_000).unwrap();
     let art = store.art().unwrap();
-    assert_eq!(art["modrinth:p"].cover.as_deref(), Some("grid-minecraft.png"));
-    assert_eq!(art["curseforge:q"].cover, art["modrinth:p"].cover);
+    assert_eq!(saved(&art["modrinth:p"].cover), PNG);
+    assert_eq!(saved(&art["curseforge:q"].cover), PNG);
     assert_eq!(art["riot:r"].cover, None, "an unrelated result must not be used");
     let seen = std::mem::take(&mut *log.lock().unwrap());
     let text = seen.join("\n");
@@ -93,18 +105,41 @@ fn finds_steam_files_then_asks_online() {
     assert!(text.contains("autocomplete/Unknown%20Thing +key"), "{text}");
 
     // Misses aren't asked about again until later, or after a new key.
-    run(Some(&good), 1_800_000_100).unwrap();
+    run(Some(good), 1_800_000_100).unwrap();
     assert!(log.lock().unwrap().is_empty());
     store.retry_art().unwrap();
-    run(Some(&good), 1_800_000_200).unwrap();
+    run(Some(at("good", &base)), 1_800_000_200).unwrap();
     assert_eq!(log.lock().unwrap().len(), 1);
 
-    // A custom cover wins, and removing it brings the found one back.
-    let cover = || store.library().unwrap().into_iter().find(|e| e.game.id == "steam:1").unwrap().cover.unwrap();
-    store.set_cover("steam:1", Some("mine.png"), true).unwrap();
-    assert_eq!(cover(), ("mine.png".into(), true));
+    // Choosing: safe addresses only, with a thumbnail for each.
+    let games = store.games().unwrap();
+    let find = |id: &str| games.iter().find(|g| g.id == id).unwrap();
+    let options = good.options(&query(find("modrinth:p")), Shape::Cover).unwrap();
+    assert_eq!(options.len(), 2);
+    assert!(options[0].thumb.ends_with("a-small.png") && options[1].thumb.ends_with("b.png"));
+    assert!(good.download("https://evil.example/x.png").is_err());
+
+    // Neither a scan nor a refresh may touch a custom cover, and removing it brings the found one back.
+    let cover = |id: &str| store.library().unwrap().into_iter().find(|e| e.game.id == id).unwrap().cover;
+    let before = cover("steam:1").unwrap();
+    std::fs::write(covers.join("custom-mine.png"), "mine").unwrap();
+    store.set_cover("steam:1", Some("custom-mine.png"), true).unwrap();
+    run(Some(good), 1_900_000_000).unwrap();
+    assert!(finder(Some(good), 1_900_000_001).refresh(find("steam:1")).unwrap());
+    assert_eq!(cover("steam:1"), Some(("custom-mine.png".into(), true)));
+    assert_eq!(std::fs::read_to_string(covers.join("custom-mine.png")).unwrap(), "mine");
     store.set_cover("steam:1", None, true).unwrap();
-    assert_eq!(cover(), ("steam-1.jpg".into(), false));
+    let after = cover("steam:1").unwrap();
+    assert!(!after.1 && covers.join(&after.0).is_file());
+    assert!(after != before && !covers.join(&before.0).exists(), "the replaced picture is cleaned up");
+
+    // A wrong picture goes when there is no good match, but not when the site is down.
+    let wrong = |s: &Db| s.set_art("riot:r", &pugplay::db::Art { cover: Some(after.0.clone()), ..Default::default() }).unwrap();
+    wrong(&store);
+    assert!(finder(Some(at("good", "http://127.0.0.1:1")), 1).refresh(find("riot:r")).is_err());
+    assert!(cover("riot:r").is_some());
+    assert!(!finder(Some(good), 1_900_000_002).refresh(find("riot:r")).unwrap());
+    assert_eq!(cover("riot:r"), None);
     let _ = std::fs::remove_dir_all(&t);
 }
 
@@ -119,4 +154,14 @@ fn key_is_saved_and_removed() {
     assert_eq!(secret::get(&name).as_deref(), Some("def456"));
     secret::delete(&name);
     assert_eq!(secret::get(&name), None);
+}
+
+#[test]
+fn only_good_matches() {
+    for (a, b) in [("TFT: Teamfight Tactics", "Teamfight Tactics"), ("Valorant", "VALORANT"), ("Pokémon TCG Live", "pokémon tcg live")] {
+        assert!(same_game(a, b), "{a} / {b}");
+    }
+    for (a, b) in [("Portal 2", "Portal"), ("Minecraft Dungeons", "Minecraft"), ("Something", "Else"), ("It", "It Takes Two"), ("", "x")] {
+        assert!(!same_game(a, b), "{a} / {b}");
+    }
 }

@@ -1,13 +1,16 @@
-//! Finds cover art: Steam's own files on this PC first, then SteamGridDB.
+//! Finds cover art: Steam's own files on this PC first, then a cover provider.
 //! Every picture is saved in PugPlay's covers folder.
+//!
+//! Pictures found here go in the `art` table. Custom covers live in `covers`,
+//! which nothing in this file writes to, so they can't be overwritten.
 
 use crate::db::{Art, Db};
-use crate::matcher::norm;
 use crate::model::Game;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Look again this long after finding nothing.
@@ -51,10 +54,43 @@ impl std::fmt::Display for Error {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    /// 2:3, for the library.
+    Cover,
+    /// Wide, for "Continue playing".
+    Banner,
+}
+
+/// The game to find pictures for.
+pub struct Query {
+    pub steam_id: Option<String>,
+    pub name: String,
+}
+
+pub struct Choice {
+    pub url: String,
+    /// A smaller version for choosing from.
+    pub thumb: String,
+}
+
+/// Somewhere covers come from. To use another server, implement this and
+/// return it from `provider()` in the app's commands.rs.
+pub trait CoverProvider {
+    /// Whether the service can be used, for example that it accepts the key.
+    fn check(&self) -> Result<(), Error>;
+    /// Pictures for this game, best first. Empty if there is no good match.
+    fn options(&self, game: &Query, shape: Shape) -> Result<Vec<Choice>, Error>;
+    /// Fetches a `url` or `thumb` from `options`.
+    fn download(&self, url: &str) -> Result<Vec<u8>, Error>;
+}
+
 pub struct SteamGridDb {
     agent: ureq::Agent,
     base: String,
     key: String,
+    /// Search results, so a cover and a banner need only one search.
+    ids: Mutex<HashMap<String, Option<i64>>>,
 }
 
 impl SteamGridDb {
@@ -68,66 +104,42 @@ impl SteamGridDb {
             .http_status_as_error(false)
             .build()
             .into();
-        SteamGridDb { agent, base: base.into(), key: key.into() }
+        SteamGridDb { agent, base: base.into(), key: key.into(), ids: Default::default() }
     }
 
     /// The `data` list of an answer. Empty if there is no such game.
     fn get(&self, path: &str) -> Result<Vec<Value>, Error> {
-        let off = |e: ureq::Error| Error::Unavailable(e.to_string());
         let mut r = self
             .agent
             .get(format!("{}{path}", self.base))
             .header("Authorization", format!("Bearer {}", self.key))
             .call()
-            .map_err(off)?;
+            .map_err(offline)?;
         match r.status().as_u16() {
             200 => {}
             401 | 403 => return Err(Error::BadKey),
             404 => return Ok(vec![]),
             s => return Err(Error::Unavailable(format!("error {s}"))),
         }
-        let body = r.body_mut().read_to_vec().map_err(off)?;
+        let body = r.body_mut().read_to_vec().map_err(offline)?;
         let v: Value = serde_json::from_slice(&body).map_err(|e| Error::Unavailable(e.to_string()))?;
         Ok(v["data"].as_array().cloned().unwrap_or_default())
     }
 
-    pub fn check_key(&self) -> Result<(), Error> {
-        self.get("/search/autocomplete/minecraft").map(|_| ())
-    }
-
     /// The game's number on SteamGridDB, if a result really has this name.
     fn search(&self, name: &str) -> Result<Option<i64>, Error> {
-        let found = self.get(&format!("/search/autocomplete/{}", encode(name)))?;
-        let want = letters(name);
-        let title = |v: &Value| letters(v["name"].as_str().unwrap_or(""));
-        let best = found.iter().find(|v| title(v) == want).or_else(|| {
-            // "Teamfight Tactics" and "TFT: Teamfight Tactics" are the same; an unrelated first hit isn't.
-            found.iter().find(|v| {
-                let t = title(v);
-                t.len() >= 4 && want.len() >= 4 && (t.contains(&want) || want.contains(&t))
-            })
-        });
-        Ok(best.and_then(|v| v["id"].as_i64()))
-    }
-
-    /// Saves the best picture of this shape and returns its file name.
-    fn picture(&self, of: &str, sizes: &str, dir: &Path, file: &str) -> Result<Option<String>, Error> {
-        let list = self.get(&format!("/grids/{of}?dimensions={sizes}&types=static&nsfw=false&humor=false"))?;
-        for v in list.iter().take(3) {
-            let Some(url) = v["url"].as_str().filter(|u| self.trusted(u)) else { continue };
-            // The key is only for the API, so it isn't sent here.
-            let Ok(mut r) = self.agent.get(url).call() else { continue };
-            if r.status().as_u16() != 200 {
-                continue;
-            }
-            let Ok(data) = r.body_mut().with_config().limit(MAX_BYTES).read_to_vec() else { continue };
-            let Some(ext) = image_ext(&data) else { continue };
-            let name = format!("{file}.{ext}");
-            if fs::write(dir.join(&name), data).is_ok() {
-                return Ok(Some(name));
-            }
+        if let Some(id) = self.ids.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+            return Ok(*id);
         }
-        Ok(None)
+        let found = self.get(&format!("/search/autocomplete/{}", encode(name)))?;
+        let title = |v: &Value| v["name"].as_str().unwrap_or("").to_string();
+        let best = found
+            .iter()
+            .find(|v| letters(&title(v)) == letters(name))
+            .or_else(|| found.iter().find(|v| same_game(&title(v), name)))
+            .and_then(|v| v["id"].as_i64());
+        self.ids.lock().unwrap_or_else(|e| e.into_inner()).insert(name.into(), best);
+        Ok(best)
     }
 
     fn trusted(&self, url: &str) -> bool {
@@ -136,8 +148,62 @@ impl SteamGridDb {
     }
 }
 
+impl CoverProvider for SteamGridDb {
+    fn check(&self) -> Result<(), Error> {
+        self.get("/search/autocomplete/minecraft").map(|_| ())
+    }
+
+    fn options(&self, game: &Query, shape: Shape) -> Result<Vec<Choice>, Error> {
+        let of = match &game.steam_id {
+            Some(id) => format!("steam/{id}"),
+            None => match self.search(&game.name)? {
+                Some(n) => format!("game/{n}"),
+                None => return Ok(vec![]),
+            },
+        };
+        let sizes = match shape {
+            Shape::Cover => "600x900",
+            Shape::Banner => "460x215,920x430",
+        };
+        let list = self.get(&format!("/grids/{of}?dimensions={sizes}&types=static&nsfw=false&humor=false"))?;
+        Ok(list
+            .iter()
+            .filter_map(|v| {
+                let url = v["url"].as_str().filter(|u| self.trusted(u))?;
+                let thumb = v["thumb"].as_str().filter(|u| self.trusted(u)).unwrap_or(url);
+                Some(Choice { url: url.into(), thumb: thumb.into() })
+            })
+            .collect())
+    }
+
+    fn download(&self, url: &str) -> Result<Vec<u8>, Error> {
+        if !self.trusted(url) {
+            return Err(Error::Unavailable("that picture isn't on SteamGridDB".into()));
+        }
+        // The key is only for the API, so it isn't sent here.
+        let mut r = self.agent.get(url).call().map_err(offline)?;
+        match r.status().as_u16() {
+            200 => r.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(offline),
+            s => Err(Error::Unavailable(format!("error {s}"))),
+        }
+    }
+}
+
+fn offline(e: ureq::Error) -> Error {
+    Error::Unavailable(e.to_string())
+}
+
 fn letters(s: &str) -> String {
     s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// "TFT: Teamfight Tactics" is Teamfight Tactics, but "Portal 2" isn't Portal
+/// and "Minecraft Dungeons" isn't Minecraft.
+pub fn same_game(a: &str, b: &str) -> bool {
+    let (a, b) = (letters(a), letters(b));
+    let digits = |s: &str| s.chars().filter(|c| c.is_numeric()).collect::<String>();
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    a == b || (short.len() >= 4 && long.contains(short.as_str()) && short.len() * 4 >= long.len() * 3 && digits(&a) == digits(&b))
 }
 
 fn encode(s: &str) -> String {
@@ -147,78 +213,128 @@ fn encode(s: &str) -> String {
 }
 
 /// What to search for. Instance names are the player's own, so they stay on this PC.
-fn search_name(g: &Game) -> String {
-    match g.store.as_str() {
+pub fn query(g: &Game) -> Query {
+    let name = match g.store.as_str() {
         "Modrinth" | "CurseForge" | "Minecraft" => "Minecraft".into(),
         _ => g.name.replace(['®', '™', '©'], "").split_whitespace().collect::<Vec<_>>().join(" "),
-    }
+    };
+    Query { steam_id: g.id.strip_prefix("steam:").map(String::from), name }
 }
 
-/// Fills in missing art for every game in the library. `changed` is called after each new picture.
-pub fn find_all(
-    db: &dyn Fn(&mut dyn FnMut(&Db)),
-    dir: &Path,
-    steam: Option<&Path>,
-    online: Option<&SteamGridDb>,
-    now: i64,
-    changed: &dyn Fn(),
-) -> Result<(), Error> {
-    let (mut games, mut known) = (vec![], HashMap::new());
-    db(&mut |d| {
-        games = d.games().unwrap_or_default();
-        known = d.art().unwrap_or_default();
-    });
-    let there = |f: Option<String>| f.filter(|f| dir.join(f).is_file());
-    let mut searched: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
-    let mut todo = vec![];
+/// Letters and digits only, so an id is safe as a file name.
+pub fn safe_name(id: &str) -> String {
+    id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(60).collect()
+}
 
-    for g in games {
-        let old: Art = known.remove(&g.id).unwrap_or_default();
-        let mut art = Art { cover: there(old.cover.clone()), banner: there(old.banner.clone()), checked: old.checked };
-        if let (Some(root), Some(id)) = (steam, g.id.strip_prefix("steam:")) {
-            let (cover, banner) = steam_files(root, id);
-            let copy = |from: Option<PathBuf>, to: String| {
-                fs::copy(from?, dir.join(&to)).ok()?;
-                Some(to)
-            };
-            art.cover = art.cover.or_else(|| copy(cover, format!("steam-{id}.jpg")));
-            art.banner = art.banner.or_else(|| copy(banner, format!("steam-{id}-wide.jpg")));
-        }
-        if art != old {
-            db(&mut |d| drop(d.set_art(&g.id, &art)));
-            changed();
-        }
-        if (art.cover.is_none() || art.banner.is_none()) && now - art.checked > RETRY {
-            todo.push((g, art));
-        }
+/// Where pictures come from and go to.
+pub struct Finder<'a> {
+    pub db: &'a dyn Fn(&mut dyn FnMut(&Db)),
+    pub dir: &'a Path,
+    pub steam: Option<&'a Path>,
+    pub online: Option<&'a dyn CoverProvider>,
+    pub now: i64,
+}
+
+impl Finder<'_> {
+    /// Saves under a new name each time, so the window never shows an old picture.
+    fn save(&self, id: &str, shape: Shape, data: &[u8]) -> Option<String> {
+        let kind = if shape == Shape::Cover { "tall" } else { "wide" };
+        let name = format!("art-{}-{kind}-{}.{}", safe_name(id), self.now, image_ext(data)?);
+        fs::write(self.dir.join(&name), data).ok()?;
+        Some(name)
     }
 
-    let Some(online) = online else { return Ok(()) };
-    for (g, mut art) in todo {
-        let steam_id = g.id.strip_prefix("steam:");
-        let what = steam_id.map_or_else(|| search_name(&g), |id| format!("steam {id}"));
-        let (cover, banner) = match searched.get(&what) {
-            Some(f) => f.clone(),
-            None => {
-                let of = match steam_id {
-                    Some(id) => Some(format!("steam/{id}")),
-                    None => online.search(&what)?.map(|n| format!("game/{n}")),
-                };
-                let file: String = norm(&what).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(60).collect();
-                let f = match of {
-                    Some(of) => (
-                        online.picture(&of, "600x900", dir, &format!("grid-{file}"))?,
-                        online.picture(&of, "460x215,920x430", dir, &format!("grid-{file}-wide"))?,
-                    ),
-                    None => (None, None),
-                };
-                searched.insert(what, f.clone());
-                f
+    fn from_steam(&self, g: &Game, shape: Shape) -> Option<String> {
+        let (cover, banner) = steam_files(self.steam?, g.id.strip_prefix("steam:")?);
+        let file = if shape == Shape::Cover { cover } else { banner };
+        self.save(&g.id, shape, &fs::read(file?).ok()?)
+    }
+
+    fn from_online(&self, g: &Game, shape: Shape) -> Result<Option<String>, Error> {
+        let Some(p) = self.online else { return Ok(None) };
+        let mut failed = None;
+        for c in p.options(&query(g), shape)?.iter().take(3) {
+            match p.download(&c.url) {
+                Ok(d) => {
+                    if let Some(f) = self.save(&g.id, shape, &d) {
+                        return Ok(Some(f));
+                    }
+                }
+                Err(e) => failed = Some(e),
             }
-        };
-        art = Art { cover: art.cover.or(cover), banner: art.banner.or(banner), checked: now };
-        db(&mut |d| drop(d.set_art(&g.id, &art)));
-        changed();
+        }
+        // There was a match but it couldn't be fetched, which isn't the same as no match.
+        failed.map_or(Ok(None), Err)
     }
-    Ok(())
+
+    /// Fills in missing art for every game in the library. `changed` is called after each new picture.
+    pub fn find_all(&self, changed: &dyn Fn()) -> Result<(), Error> {
+        let (mut games, mut known) = (vec![], HashMap::new());
+        (self.db)(&mut |d| {
+            games = d.games().unwrap_or_default();
+            known = d.art().unwrap_or_default();
+        });
+        let there = |f: &Option<String>| f.clone().filter(|f| self.dir.join(f).is_file());
+        let mut todo = vec![];
+        for g in games {
+            let old: Art = known.remove(&g.id).unwrap_or_default();
+            let art = Art {
+                cover: there(&old.cover).or_else(|| self.from_steam(&g, Shape::Cover)),
+                banner: there(&old.banner).or_else(|| self.from_steam(&g, Shape::Banner)),
+                checked: old.checked,
+            };
+            if art != old {
+                self.store(&g.id, &art);
+                changed();
+            }
+            if (art.cover.is_none() || art.banner.is_none()) && self.now - art.checked > RETRY {
+                todo.push((g, art));
+            }
+        }
+        if self.online.is_some() {
+            for (g, mut art) in todo {
+                if art.cover.is_none() {
+                    art.cover = self.from_online(&g, Shape::Cover)?;
+                }
+                if art.banner.is_none() {
+                    art.banner = self.from_online(&g, Shape::Banner)?;
+                }
+                art.checked = self.now;
+                self.store(&g.id, &art);
+                changed();
+            }
+        }
+        self.sweep();
+        Ok(())
+    }
+
+    /// Looks again for one game. Keeps what it had if the search fails, and
+    /// leaves it without a picture if there is no good match.
+    pub fn refresh(&self, g: &Game) -> Result<bool, Error> {
+        let find = |shape| match self.from_steam(g, shape) {
+            Some(f) => Ok(Some(f)),
+            None => self.from_online(g, shape),
+        };
+        let art = Art { cover: find(Shape::Cover)?, banner: find(Shape::Banner)?, checked: self.now };
+        self.store(&g.id, &art);
+        self.sweep();
+        Ok(art.cover.is_some())
+    }
+
+    fn store(&self, id: &str, art: &Art) {
+        (self.db)(&mut |d| drop(d.set_art(id, art)));
+    }
+
+    /// Deletes found pictures no game uses any more. Custom covers have other names.
+    fn sweep(&self) {
+        let mut used: Option<HashSet<String>> = None;
+        (self.db)(&mut |d| used = d.art().ok().map(|a| a.into_values().flat_map(|a| [a.cover, a.banner]).flatten().collect()));
+        let Some(used) = used else { return };
+        for e in fs::read_dir(self.dir).into_iter().flatten().flatten() {
+            let f = e.file_name().to_string_lossy().into_owned();
+            if ["art-", "grid-", "steam-"].iter().any(|p| f.starts_with(p)) && !used.contains(&f) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
 }

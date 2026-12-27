@@ -2,16 +2,23 @@
 
 use crate::tracking::Tracking;
 use crate::Store;
-use pugplay::covers::{self, SteamGridDb};
+use pugplay::covers::{self, CoverProvider, Finder, Shape, SteamGridDb};
 use pugplay::launchers::{self, Opened};
 use pugplay::model::{Detect, Game};
 use pugplay::{matcher, scan, win};
 use serde::Serialize;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, State};
 
 const KEY: &str = "PugPlay SteamGridDB key";
+
+const NO_KEY: &str = "Add a SteamGridDB key under Advanced in Settings first";
+
+/// Where covers come from. This is the one place to change to use another server.
+fn provider() -> Option<Box<dyn CoverProvider>> {
+    Some(Box::new(SteamGridDb::new(&win::secret::get(KEY)?)))
+}
 
 type Res<T> = Result<T, String>;
 
@@ -125,15 +132,17 @@ pub fn set_cover(s: State<Store>, id: String, file: String) -> Res<()> {
     if size > 20 * 1024 * 1024 {
         return Err("That picture is over 20 MB".into());
     }
-    let data = std::fs::read(&file).map_err(text)?;
-    let ext = covers::image_ext(&data).ok_or("Choose a PNG, JPEG or WebP picture")?;
+    save_custom(&s, &g, &std::fs::read(&file).map_err(text)?)
+}
+
+fn save_custom(s: &Store, g: &Game, data: &[u8]) -> Res<()> {
+    let ext = covers::image_ext(data).ok_or("Choose a PNG, JPEG or WebP picture")?;
     // A new name each time, so the window never shows the old picture.
     let stamp = std::time::UNIX_EPOCH.elapsed().map_err(text)?.as_millis();
-    let safe: String = g.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(60).collect();
-    let name = format!("{safe}-{stamp}.{ext}");
+    let name = format!("custom-{}-{stamp}.{ext}", covers::safe_name(&g.id));
     std::fs::write(s.covers.join(&name), data).map_err(text)?;
     let old = s.db().set_cover(&g.id, Some(&name), true).map_err(text)?;
-    remove(&s, old);
+    remove(s, old);
     Ok(())
 }
 
@@ -150,27 +159,65 @@ fn remove(s: &Store, old: Option<String>) {
     }
 }
 
+fn finder<R>(s: &Store, f: impl FnOnce(&Finder) -> R) -> R {
+    let (steam, online) = (scan::steam_root(), provider());
+    f(&Finder {
+        db: &|f| f(&s.db()),
+        dir: &s.covers,
+        steam: steam.as_deref(),
+        online: online.as_deref(),
+        now: std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64),
+    })
+}
+
 /// Looks for missing covers. When `quiet`, being offline isn't worth reporting.
 #[tauri::command(async)]
 pub fn find_covers(app: AppHandle, s: State<Store>, quiet: bool) -> Res<()> {
-    if s.finding.swap(true, Ordering::AcqRel) {
-        return Ok(());
-    }
-    let online = win::secret::get(KEY).map(|k| SteamGridDb::new(&k));
-    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
-    let r = covers::find_all(
-        &|f| f(&s.db()),
-        &s.covers,
-        scan::steam_root().as_deref(),
-        online.as_ref(),
-        now,
-        &|| drop(app.emit("covers", ())),
-    );
-    s.finding.store(false, Ordering::Release);
-    match r {
+    let _turn = match s.finding.try_lock() {
+        Ok(t) => t,
+        Err(_) if quiet => return Ok(()),
+        Err(_) => s.finding.lock().unwrap_or_else(|e| e.into_inner()),
+    };
+    match finder(&s, |f| f.find_all(&|| drop(app.emit("covers", ())))) {
         Err(covers::Error::Unavailable(_)) if quiet => Ok(()),
         r => r.map_err(text),
     }
+}
+
+/// Whether a cover was found. Custom covers are never touched.
+#[tauri::command(async)]
+pub fn refresh_cover(s: State<Store>, id: String) -> Res<bool> {
+    let g = game(&s, &id)?;
+    let _turn = s.finding.lock().unwrap_or_else(|e| e.into_inner());
+    finder(&s, |f| {
+        if f.online.is_none() && !g.id.starts_with("steam:") {
+            return Err(NO_KEY.into());
+        }
+        f.refresh(&g).map_err(text)
+    })
+}
+
+/// Pictures to choose a custom cover from, as (picture, thumbnail). Nothing if no key is saved.
+#[tauri::command(async)]
+pub fn cover_options(s: State<Store>, id: String) -> Res<Option<Vec<(String, String)>>> {
+    let g = game(&s, &id)?;
+    let Some(p) = provider() else { return Ok(None) };
+    let all = p.options(&covers::query(&g), Shape::Cover).map_err(text)?;
+    Ok(Some(all.into_iter().take(24).map(|c| (c.url, c.thumb)).collect()))
+}
+
+/// Fetched here so the window itself never needs to reach the internet.
+#[tauri::command(async)]
+pub fn cover_thumb(url: String) -> Res<Response> {
+    let data = provider().ok_or(NO_KEY)?.download(&url).map_err(text)?;
+    covers::image_ext(&data).ok_or("Not a picture")?;
+    Ok(Response::new(data))
+}
+
+#[tauri::command(async)]
+pub fn choose_cover(s: State<Store>, id: String, url: String) -> Res<()> {
+    let g = game(&s, &id)?;
+    save_custom(&s, &g, &provider().ok_or(NO_KEY)?.download(&url).map_err(text)?)
 }
 
 /// The key itself is never sent to the interface.
@@ -190,7 +237,7 @@ pub fn set_key(s: State<Store>, key: String) -> Res<()> {
     if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(covers::Error::BadKey.to_string());
     }
-    SteamGridDb::new(key).check_key().map_err(text)?;
+    SteamGridDb::new(key).check().map_err(text)?;
     if !win::secret::set(KEY, key) {
         return Err("Windows couldn't save the key".into());
     }

@@ -4,9 +4,9 @@ Finds the games installed by every launcher on a Windows PC and tracks playtime 
 
 ## Desktop app
 
-`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. Right-click a game to ignore it, set its cover or open its folder.
+`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
 
-Covers come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key in Settings. It is kept in Windows Credential Manager, and only game names are sent (just "Minecraft" for instances). Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
+Covers come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent (just "Minecraft" for instances). Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
 
 Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
 
@@ -66,7 +66,7 @@ Both programs end up in `target/release`.
 | `src/tracker.rs` | Turns snapshots into sessions |
 | `src/runner.rs` | The tracking loop, shared by both programs |
 | `src/launchers.rs` | Starts games or opens their launcher |
-| `src/covers.rs` | Finds cover art |
+| `src/covers.rs` | Finds cover art, through a `CoverProvider` |
 | `src/db.rs` | SQLite storage and statistics |
 | `src/win.rs` | Windows API calls |
 | `app/src-tauri` | The app: window, tray and commands |

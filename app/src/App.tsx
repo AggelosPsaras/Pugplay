@@ -1,8 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { ago, api, coverUrl, duration, plain, shortName, type Game, type Status } from "./api";
-import { AddGame, Settings } from "./Dialogs";
+import { AddGame, CoverPicker, Settings } from "./Dialogs";
 import { GamePage } from "./GamePage";
 import { Plus, Search, Sliders } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
@@ -30,6 +29,7 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [coverFor, setCoverFor] = useState<Game | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const starting = useRef(new Map<string, number>());
 
@@ -132,19 +132,24 @@ export default function App() {
     setToast({ text: `${g.name} is now ignored`, undo: () => set(false) });
   }
 
-  async function chooseCover(g: Game) {
-    const f = await open({
-      title: `Cover for ${g.name}`,
-      filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] }],
-    });
-    if (f) api.setCover(g.id, f).then(load, fail);
+  function refreshCover(g: Game) {
+    setToast({ text: `Looking for a cover for ${g.name}` });
+    api
+      .refreshCover(g.id)
+      .then((found) => {
+        setToast({ text: found ? `Refreshed the cover for ${g.name}` : `No good match for ${g.name}, so it shows its name` });
+        return load();
+      })
+      .catch(fail);
   }
 
   function actionsFor(g: Game): MenuItem[] {
     const items: MenuItem[] = [];
     if (g.hasFolder) items.push({ label: "Open install folder", run: () => void api.openFolder(g.id).catch(fail) });
-    items.push({ label: "Set custom cover", run: () => void chooseCover(g).catch(fail) });
+    items.push({ label: "Set custom cover", run: () => setCoverFor(g) });
+    // A custom cover stays until it is removed, so there is nothing to refresh.
     if (g.customCover) items.push({ label: "Remove custom cover", run: () => void api.clearCover(g.id).then(load, fail) });
+    else items.push({ label: "Refresh cover", run: () => refreshCover(g) });
     items.push({ label: "Ignore this game", run: () => ignore(g) });
     return items;
   }
@@ -255,6 +260,16 @@ export default function App() {
             setDialog(null);
             setToast({ text: `Added ${name}` });
             load().then(() => api.findCovers(true)).catch(fail);
+          }}
+        />
+      )}
+      {coverFor && (
+        <CoverPicker
+          game={coverFor}
+          onClose={() => setCoverFor(null)}
+          onDone={() => {
+            setCoverFor(null);
+            load();
           }}
         />
       )}
