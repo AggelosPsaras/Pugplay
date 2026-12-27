@@ -32,7 +32,7 @@ fn file_name(p: &Path) -> String {
 // ---------------------------------------------------------------- Steam
 
 /// Things Steam installs that aren't games you play.
-const STEAM_SKIP: &[&str] = &["228980", "431960"]; // redistributables, Wallpaper Engine
+const STEAM_SKIP: &[&str] = &["228980", "431960", "431730"]; // redistributables, Wallpaper Engine, Aseprite
 
 pub fn steam(root: &Path) -> Vec<Game> {
     let mut libs = vec![root.to_path_buf()];
@@ -154,13 +154,20 @@ pub fn riot(programdata: &Path) -> Vec<Game> {
         }
         let Some(t) = read(&d.join(format!("{folder}.product_settings.yaml"))) else { continue };
         let Some(dir) = yaml_value(&t, "product_install_full_path") else { continue };
+        // Riot leaves the settings file behind after an uninstall.
+        if !Path::new(&dir).is_dir() {
+            continue;
+        }
         let (name, exes): (String, &[&str]) = match product {
             "valorant" => ("VALORANT".into(), &["valorant-win64-shipping.exe"]),
             "league_of_legends" => ("League of Legends".into(), &["league of legends.exe", "leagueclientux.exe"]),
+            "teamfighttactics" => ("Teamfight Tactics".into(), &["tftclient-win64-shipping.exe"]),
             "bacon" => ("Legends of Runeterra".into(), &["lor.exe"]),
             "lion" => ("2XKO".into(), &[]),
             other => (other.replace('_', " "), &[]),
         };
+        // Test servers such as PBE install next to the normal game.
+        let name = if line == "live" { name } else { format!("{name} ({})", line.to_uppercase()) };
         let mut g = Game::new("Riot", &folder, &name, Detect::Folder(dir.into()));
         g.exe_names = exes.iter().map(|s| s.to_string()).collect();
         g.launch = client.clone();
@@ -220,14 +227,45 @@ pub fn curseforge(home: &Path, appdata: &Path) -> Vec<Game> {
 }
 
 pub fn modrinth(appdata: &Path) -> Vec<Game> {
-    ["ModrinthApp", "com.modrinth.theseus"]
+    let mut out = vec![];
+    for app in ["ModrinthApp", "com.modrinth.theseus"] {
+        let root = appdata.join(app);
+        let (custom, names) = modrinth_db(&root.join("app.db")).unwrap_or_default();
+        for d in subdirs(&custom.unwrap_or(root).join("profiles")) {
+            let folder = file_name(&d);
+            // Two instances can share a name, but never a folder.
+            let name = names
+                .get(&folder)
+                .filter(|n| names.values().filter(|o| o == n).count() == 1)
+                .unwrap_or(&folder);
+            out.push(Game::new("Modrinth", &folder, &format!("Minecraft: {name}"), Detect::JavaInstance(d)));
+        }
+    }
+    out
+}
+
+/// The custom data folder, if any, and the name shown for each instance folder.
+/// Opened read-only. Without it, folder names are used instead.
+fn modrinth_db(file: &Path) -> Option<(Option<PathBuf>, HashMap<String, String>)> {
+    use rusqlite::{Connection, OpenFlags};
+    let c = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    c.busy_timeout(std::time::Duration::from_secs(1)).ok()?;
+    let custom = c
+        .query_row("SELECT custom_dir FROM settings", [], |r| r.get::<_, Option<String>>(0))
+        .ok()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from);
+    // The table was called "profiles" in older versions of the app.
+    let names = ["instances", "profiles"]
         .iter()
-        .flat_map(|a| subdirs(&appdata.join(a).join("profiles")))
-        .map(|d| {
-            let n = file_name(&d);
-            Game::new("Modrinth", &n, &format!("Minecraft: {n}"), Detect::JavaInstance(d))
+        .find_map(|t| {
+            let mut q = c.prepare(&format!("SELECT path, name FROM {t}")).ok()?;
+            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+            Some(rows.flatten().collect())
         })
-        .collect()
+        .unwrap_or_default();
+    Some((custom, names))
 }
 
 /// Catches Minecraft started any other way, such as the official launcher.

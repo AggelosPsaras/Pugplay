@@ -63,16 +63,44 @@ fn epic_skips_dlc_and_engines() {
 fn riot_and_minecraft() {
     let t = Tmp::new("riot");
     t.put("Riot Games/RiotClientInstalls.json", r#"{"rc_default":"C:/Riot/RiotClientServices.exe"}"#);
-    t.put("Riot Games/Metadata/valorant.live/valorant.live.product_settings.yaml", "product_install_full_path: \"D:/Riot Games/VALORANT/live\"\nproduct_install_root: \"D:/Riot Games\"\n");
+    let installed = |id: &str, dir: &str| {
+        let full = t.0.join(dir).to_string_lossy().replace('\\', "/");
+        t.put(&format!("Riot Games/Metadata/{id}/{id}.product_settings.yaml"), &format!("product_install_full_path: \"{full}\"\nproduct_install_root: \"D:/Riot Games\"\n"));
+    };
+    for (id, dir) in [("valorant.live", "V/live"), ("teamfighttactics.live", "TFT/Live"), ("teamfighttactics.pbe", "TFT/PBE")] {
+        installed(id, dir);
+        fs::create_dir_all(t.0.join(dir)).unwrap();
+    }
+    installed("league_of_legends.pbe", "gone"); // uninstalled, settings left behind
     t.put("Riot Games/Metadata/Riot Client./x.yaml", "");
     let g = scan::riot(&t.0);
-    assert_eq!(names(&g), ["VALORANT"]);
-    assert_eq!(g[0].launch_args, "--launch-product=valorant --launch-patchline=live");
+    assert_eq!(names(&g), ["Teamfight Tactics", "Teamfight Tactics (PBE)", "VALORANT"]);
+    assert_eq!(g[2].launch_args, "--launch-product=valorant --launch-patchline=live");
 
     t.put("ModrinthApp/profiles/Fabric 1.21/options.txt", "");
     t.put("curseforge/minecraft/Instances/atm/minecraftinstance.json", r#"{"name":"All the Mods"}"#);
     assert_eq!(names(&scan::modrinth(&t.0)), ["Minecraft: Fabric 1.21"]);
     assert_eq!(names(&scan::curseforge(&t.0, &t.0)), ["Minecraft: All the Mods"]);
+}
+
+#[test]
+fn modrinth_uses_the_names_shown_in_the_app() {
+    let t = Tmp::new("modrinth");
+    for d in ["Old name", "Shaders", "Shaders (1)", "Unlisted"] {
+        t.put(&format!("custom/profiles/{d}/options.txt"), "");
+    }
+    t.put("ModrinthApp/x", "");
+    let c = rusqlite::Connection::open(t.0.join("ModrinthApp/app.db")).unwrap();
+    c.execute_batch(
+        "CREATE TABLE settings(custom_dir TEXT); CREATE TABLE instances(path TEXT, name TEXT);
+         INSERT INTO instances VALUES('Old name','New name'),('Shaders','Shaders'),('Shaders (1)','Shaders');",
+    ).unwrap();
+    c.execute("INSERT INTO settings VALUES(?1)", [t.0.join("custom").to_string_lossy()]).unwrap();
+    drop(c);
+    assert_eq!(
+        names(&scan::modrinth(&t.0)),
+        ["Minecraft: New name", "Minecraft: Shaders", "Minecraft: Shaders (1)", "Minecraft: Unlisted"]
+    );
 }
 
 fn p(name: &str, path: Option<&str>, cmd: Option<&str>) -> Proc {
@@ -94,6 +122,9 @@ fn matching() {
     assert_eq!(hit(&games, p("a.exe", Some(r"c:\games\portal 2\bin\a.exe"), None)).as_deref(), Some("Portal 2"));
     assert_eq!(hit(&games, p("a.exe", Some(r"C:\Games\Portal\a.exe"), None)).as_deref(), Some("Portal"));
     assert_eq!(hit(&games, p("UnityCrashHandler64.exe", Some(r"C:\Games\Portal\UnityCrashHandler64.exe"), None)), None);
+    // HoYoPlay sitting in a game's folder isn't the game; tModLoader runs as dotnet.exe.
+    assert_eq!(hit(&games, p("HYP.exe", Some(r"C:\Games\Portal\HYP.exe"), None)), None);
+    assert_eq!(hit(&games, p("dotnet.exe", Some(r"C:\Games\Portal\dotnet\dotnet.exe"), None)).as_deref(), Some("Portal"));
     let j = |c| p("javaw.exe", Some(r"C:\java\javaw.exe"), Some(c));
     assert_eq!(hit(&games, j(r#"javaw --gameDir "C:\MC\Pack 2" --x"#)).as_deref(), Some("Pack 2"));
     assert_eq!(hit(&games, j(r"javaw --gameDir C:\MC\Pack --x")).as_deref(), Some("Pack"));

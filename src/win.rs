@@ -5,6 +5,7 @@ use crate::matcher::Proc;
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
 use windows_sys::Win32::System::Console::FreeConsole;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
@@ -37,7 +38,7 @@ pub fn processes() -> Vec<Proc> {
                 let mut buf = [0u16; 2048];
                 let mut len = buf.len() as u32;
                 if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) != 0 {
-                    path = Some(String::from_utf16_lossy(&buf[..len as usize]));
+                    path = Some(long_path(String::from_utf16_lossy(&buf[..len as usize])));
                 }
                 if name.eq_ignore_ascii_case("javaw.exe") || name.eq_ignore_ascii_case("java.exe") {
                     cmdline = command_line(h);
@@ -50,6 +51,17 @@ pub fn processes() -> Vec<Proc> {
         CloseHandle(snap);
     }
     out
+}
+
+/// Programs started through a short path (C:\Users\LONGNA~1\...) report it
+/// that way, which would never match a game's folder.
+fn long_path(p: String) -> String {
+    if !p.contains('~') {
+        return p;
+    }
+    let mut buf = [0u16; 2048];
+    let n = unsafe { GetLongPathNameW(wide(&p).as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n > buf.len() { p } else { String::from_utf16_lossy(&buf[..n]) }
 }
 
 unsafe fn command_line(h: HANDLE) -> Option<String> {

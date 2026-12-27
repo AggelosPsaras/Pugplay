@@ -17,10 +17,14 @@ pub fn norm(p: &str) -> String {
 /// Helpers that live in game folders but don't mean you're playing.
 fn is_helper(exe: &str) -> bool {
     const PARTS: &[&str] = &[
-        "crash", "redist", "vcredist", "dxsetup", "dotnet", "unins", "setup", "updater",
+        "crash", "redist", "vcredist", "dxsetup", "dotnetfx", "unins", "setup", "updater",
         "easyanticheat", "beservice", "battleye", "webhelper", "robloxstudio", "installer",
     ];
-    const EXACT: &[&str] = &["dowser.exe", "launcher.exe", "paradox launcher.exe", "bootstrapper.exe", "service.exe"];
+    const EXACT: &[&str] = &[
+        "dowser.exe", "launcher.exe", "paradox launcher.exe", "bootstrapper.exe", "service.exe",
+        // HoYoPlay, which the Steam version of Zenless Zone Zero keeps in the game's folder.
+        "hyp.exe", "hyphelper.exe", "hypworker.exe", "hpatchz.exe", "7z.exe",
+    ];
     EXACT.contains(&exe) || exe.ends_with("launcher.exe") || PARTS.iter().any(|p| exe.contains(p))
 }
 
