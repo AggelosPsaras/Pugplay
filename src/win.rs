@@ -1,0 +1,135 @@
+//! All Windows calls. The tracker only asks for each program's path (and the
+//! command line of Java programs). It never opens or reads a game's memory.
+
+use crate::matcher::Proc;
+use std::ptr::{null, null_mut};
+use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::System::Console::FreeConsole;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+pub fn processes() -> Vec<Proc> {
+    let mut out = vec![];
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ok = Process32FirstW(snap, &mut e);
+        while ok != 0 {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            let name = String::from_utf16_lossy(&e.szExeFile[..n]);
+            let (mut path, mut cmdline) = (None, None);
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, e.th32ProcessID);
+            if !h.is_null() {
+                let mut buf = [0u16; 2048];
+                let mut len = buf.len() as u32;
+                if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) != 0 {
+                    path = Some(String::from_utf16_lossy(&buf[..len as usize]));
+                }
+                if name.eq_ignore_ascii_case("javaw.exe") || name.eq_ignore_ascii_case("java.exe") {
+                    cmdline = command_line(h);
+                }
+                CloseHandle(h);
+            }
+            out.push(Proc { pid: e.th32ProcessID, name, path, cmdline });
+            ok = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
+unsafe fn command_line(h: HANDLE) -> Option<String> {
+    const PROCESS_COMMAND_LINE: i32 = 60;
+    let mut need = 0u32;
+    NtQueryInformationProcess(h, PROCESS_COMMAND_LINE, null_mut(), 0, &mut need);
+    if need == 0 {
+        return None;
+    }
+    // u64s, so the UNICODE_STRING at the start is aligned.
+    let mut buf = vec![0u64; need as usize / 8 + 2];
+    let size = (buf.len() * 8) as u32;
+    if NtQueryInformationProcess(h, PROCESS_COMMAND_LINE, buf.as_mut_ptr() as _, size, &mut need) < 0 {
+        return None;
+    }
+    let s = &*(buf.as_ptr() as *const UNICODE_STRING);
+    if s.Buffer.is_null() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(std::slice::from_raw_parts(s.Buffer, s.Length as usize / 2)))
+}
+
+pub fn foreground_pid() -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    pid
+}
+
+/// Seconds since the last keyboard, mouse or Xbox-style controller input.
+#[derive(Default)]
+pub struct Idle {
+    packets: [Option<u32>; 4],
+    pad_at: Option<std::time::Instant>,
+}
+
+impl Idle {
+    pub fn secs(&mut self) -> i64 {
+        for i in 0..4 {
+            let mut st: XINPUT_STATE = unsafe { std::mem::zeroed() };
+            let now = (unsafe { XInputGetState(i as u32, &mut st) } == 0).then_some(st.dwPacketNumber);
+            if now.is_some() && self.packets[i].is_some() && now != self.packets[i] {
+                self.pad_at = Some(std::time::Instant::now());
+            }
+            self.packets[i] = now;
+        }
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let keys = unsafe {
+            if GetLastInputInfo(&mut li) != 0 { GetTickCount().wrapping_sub(li.dwTime) as i64 / 1000 } else { 0 }
+        };
+        self.pad_at.map_or(keys, |t| keys.min(t.elapsed().as_secs() as i64))
+    }
+}
+
+/// False if another tracker is already running. Held until the program exits.
+pub fn single_instance() -> bool {
+    unsafe {
+        let h = CreateMutexW(null(), 0, wide("Local\\PugPlayTracker").as_ptr());
+        !h.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+pub fn hide_console() {
+    unsafe { FreeConsole() };
+}
+
+pub fn open(target: &str, args: &str) -> bool {
+    let (op, t, a) = (wide("open"), wide(target), wide(args));
+    unsafe { ShellExecuteW(null_mut(), op.as_ptr(), t.as_ptr(), a.as_ptr(), null(), SW_SHOWNORMAL) as isize > 32 }
+}
+
+pub fn autostart(on: bool) -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let (k, _) = RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run")?;
+    if on {
+        k.set_value("PugPlay", &format!("\"{}\" track --hidden", std::env::current_exe()?.display()))
+    } else {
+        match k.delete_value("PugPlay") {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}

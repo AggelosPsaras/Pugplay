@@ -1,0 +1,124 @@
+//! Turns "what is running right now" snapshots into play sessions.
+//! No Windows calls here, so all the timing rules can be tested.
+
+use std::collections::{HashMap, HashSet};
+
+/// No input for this long means you walked away. Long enough for cutscenes.
+pub const IDLE_LIMIT: i64 = 10 * 60;
+/// A game may vanish briefly while it restarts itself.
+pub const GRACE: i64 = 60;
+/// A bigger jump between checks means the PC was asleep.
+pub const SLEEP_GAP: i64 = 60;
+
+pub struct Snapshot {
+    pub now: i64,
+    pub running: HashSet<String>,
+    pub foreground: Option<String>,
+    pub idle_secs: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Start { game: String, at: i64 },
+    /// Add this much time to the open session.
+    Progress { game: String, at: i64, open: i64, active: i64 },
+    End { game: String, at: i64 },
+}
+
+struct Session {
+    last_seen: i64,
+    last_foreground: i64,
+    /// Time since the last input. Only becomes active time if input returns
+    /// (or the game closes) before IDLE_LIMIT.
+    pending: i64,
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    sessions: HashMap<String, Session>,
+    foreground_only: HashSet<String>,
+    last: Option<i64>,
+}
+
+impl Tracker {
+    pub fn set_foreground_only(&mut self, ids: HashSet<String>) {
+        self.foreground_only = ids;
+    }
+
+    pub fn tick(&mut self, s: &Snapshot) -> Vec<Event> {
+        let mut ev = vec![];
+        let dt = s.now - self.last.unwrap_or(s.now);
+        if !(0..=SLEEP_GAP).contains(&dt) {
+            self.close_all(&mut ev);
+        }
+        let dt = if (0..=SLEEP_GAP).contains(&dt) { dt } else { 0 };
+        self.last = Some(s.now);
+
+        for game in &s.running {
+            let front = s.foreground.as_ref() == Some(game);
+            let fg_only = self.foreground_only.contains(game);
+            let using = front && s.idle_secs < IDLE_LIMIT;
+            if !self.sessions.contains_key(game) {
+                if fg_only && !using {
+                    continue;
+                }
+                self.sessions.insert(
+                    game.clone(),
+                    Session { last_seen: s.now, last_foreground: s.now, pending: 0 },
+                );
+                ev.push(Event::Start { game: game.clone(), at: s.now });
+                continue;
+            }
+            let ses = self.sessions.get_mut(game).unwrap();
+            if s.idle_secs >= IDLE_LIMIT {
+                ses.pending = 0;
+            }
+            if fg_only && !using {
+                // Leave last_seen alone, so the session ends when use stopped.
+                if s.now - ses.last_foreground > GRACE {
+                    let ses = self.sessions.remove(game).unwrap();
+                    finish(game, &ses, &mut ev);
+                }
+                continue;
+            }
+            let mut active = 0;
+            if front {
+                ses.last_foreground = s.now;
+            }
+            if using {
+                ses.pending += dt;
+            }
+            if s.idle_secs <= dt.max(1) {
+                active = std::mem::take(&mut ses.pending);
+            }
+            let open = s.now - ses.last_seen;
+            ses.last_seen = s.now;
+            ev.push(Event::Progress { game: game.clone(), at: s.now, open, active });
+        }
+
+        let gone: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(g, ses)| !s.running.contains(*g) && s.now - ses.last_seen > GRACE)
+            .map(|(g, _)| g.clone())
+            .collect();
+        for g in gone {
+            let ses = self.sessions.remove(&g).unwrap();
+            finish(&g, &ses, &mut ev);
+        }
+        ev
+    }
+
+    pub fn close_all(&mut self, ev: &mut Vec<Event>) {
+        for (g, ses) in self.sessions.drain() {
+            finish(&g, &ses, ev);
+        }
+    }
+}
+
+fn finish(game: &str, ses: &Session, ev: &mut Vec<Event>) {
+    if ses.pending > 0 {
+        ev.push(Event::Progress { game: game.into(), at: ses.last_seen, open: 0, active: ses.pending });
+    }
+    ev.push(Event::End { game: game.into(), at: ses.last_seen });
+}
