@@ -4,7 +4,7 @@ Finds the games installed by every launcher on a Windows PC and tracks playtime 
 
 ## Desktop app
 
-`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Right-click a game to ignore it, set its cover or open its folder.
+`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. Right-click a game to ignore it, set its cover or open its folder.
 
 Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
 

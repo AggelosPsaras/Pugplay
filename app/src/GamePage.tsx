@@ -1,0 +1,75 @@
+import { useEffect, useRef, useState } from "react";
+import { ago, coverUrl, duration, shortName, type Game } from "./api";
+import { Back, Play } from "./Icons";
+import type { MenuItem } from "./Menu";
+
+/** One game's page. Nothing starts until Play is pressed. */
+export function GamePage({ game: g, playing, actions, onPlay, onClose }: {
+  game: Game;
+  playing: boolean;
+  actions: MenuItem[];
+  onPlay: () => void;
+  onClose: () => void;
+}) {
+  const page = useRef<HTMLDivElement>(null);
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    page.current!.focus();
+    return () => before?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      // Escape closes a menu or dialog first.
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], .menu")) onClose();
+    };
+    const mouse = (e: MouseEvent) => {
+      if (e.button === 3) onClose();
+    };
+    addEventListener("keydown", key);
+    addEventListener("mouseup", mouse);
+    return () => {
+      removeEventListener("keydown", key);
+      removeEventListener("mouseup", mouse);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!starting) return;
+    const t = setTimeout(() => setStarting(false), 4000);
+    return () => clearTimeout(t);
+  }, [starting]);
+
+  const name = shortName(g);
+  return (
+    <div className="page" ref={page} tabIndex={-1} role="region" aria-label={g.name}>
+      <button className="back" onClick={onClose}><Back />Library</button>
+      <div className="game">
+        <div className="face">
+          {g.cover ? <img src={coverUrl(g.cover)} alt="" draggable={false} /> : <span className="name">{name}</span>}
+        </div>
+        <div className="about">
+          <h1>{name}</h1>
+          <p className="from">{g.store === "Manual" ? "Added by you" : `From ${g.launcher}`}</p>
+          <div className="start">
+            <button className="play" disabled={starting} onClick={() => { setStarting(true); onPlay(); }}>
+              <Play />
+              {g.direct ? (starting ? "Starting" : "Play") : `Open ${g.launcher}`}
+            </button>
+            {playing && <span className="on">Playing now</span>}
+          </div>
+          {!g.direct && <p className="hint">This one can't be started from here. Press play in {g.launcher} once it opens.</p>}
+          <dl>
+            <div><dt>Played</dt><dd>{duration(g.played)}</dd></div>
+            <div><dt>Last played</dt><dd>{ago(g.lastPlayed) || "Never"}</dd></div>
+          </dl>
+          <div className="actions">
+            {actions.map((a) => <button key={a.label} className="quiet" onClick={a.run}>{a.label}</button>)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

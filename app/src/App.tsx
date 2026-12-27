@@ -1,8 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ago, api, coverUrl, duration, plain, type Game, type Status } from "./api";
+import { ago, api, coverUrl, duration, plain, shortName, type Game, type Status } from "./api";
 import { AddGame, Settings } from "./Dialogs";
+import { GamePage } from "./GamePage";
 import { Plus, Search, Sliders } from "./Icons";
 import { Menu, type MenuItem } from "./Menu";
 import pug from "./pug.svg";
@@ -28,12 +29,14 @@ export default function App() {
   const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const starting = useRef(new Map<string, number>());
 
   const fail = useCallback((e: unknown) => setToast({ text: String(e), bad: true }), []);
   const load = useCallback(() => api.library().then(setGames, fail), [fail]);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const closePage = useCallback(() => setOpenId(null), []);
 
   useEffect(() => {
     load();
@@ -62,6 +65,8 @@ export default function App() {
       const typing = e.target instanceof HTMLInputElement;
       if ((e.ctrlKey && e.key === "f") || (e.key === "/" && !typing)) {
         e.preventDefault();
+        setOpenId(null);
+        search.current?.focus();
         search.current?.select();
       }
     };
@@ -94,6 +99,8 @@ export default function App() {
     () => all.filter((g) => g.lastPlayed > 0).sort(ORDER.recent).slice(0, RECENT),
     [all],
   );
+  // Gone from the list means ignored or uninstalled, which also closes its page.
+  const opened = all.find((g) => g.id === openId);
   const playing = new Set(status?.playing);
   const browsing = !query && !filter;
 
@@ -123,8 +130,8 @@ export default function App() {
     if (f) api.setCover(g.id, f).then(load, fail);
   }
 
-  function menuFor(g: Game): MenuItem[] {
-    const items = [{ label: g.direct ? "Play" : "Open launcher", run: () => play(g) }];
+  function actionsFor(g: Game): MenuItem[] {
+    const items: MenuItem[] = [];
     if (g.hasFolder) items.push({ label: "Open install folder", run: () => void api.openFolder(g.id).catch(fail) });
     items.push({ label: "Set custom cover", run: () => void chooseCover(g).catch(fail) });
     if (g.customCover) items.push({ label: "Remove custom cover", run: () => void api.clearCover(g.id).then(load, fail) });
@@ -138,7 +145,7 @@ export default function App() {
       game={g}
       wide={wide}
       playing={playing.has(g.id)}
-      onPlay={() => play(g)}
+      onOpen={() => setOpenId(g.id)}
       onMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -162,10 +169,13 @@ export default function App() {
             placeholder="Search your games"
             aria-label="Search your games"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpenId(null);
+            }}
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
-              if (e.key === "Enter" && query && shown.length === 1) play(shown[0]);
+              if (e.key === "Enter" && query && shown.length === 1) setOpenId(shown[0].id);
             }}
           />
         </label>
@@ -174,7 +184,7 @@ export default function App() {
         <button className="icon" aria-label="Settings" title="Settings" onClick={() => setDialog("settings")}><Sliders /></button>
       </header>
 
-      <main>
+      <main inert={!!opened}>
         {browsing && recent.length > 0 && (
           <section>
             <h1>Continue playing</h1>
@@ -213,8 +223,21 @@ export default function App() {
           )}
         </section>
       </main>
+      {opened && (
+        <GamePage
+          key={opened.id}
+          game={opened}
+          playing={playing.has(opened.id)}
+          actions={actionsFor(opened)}
+          onPlay={() => play(opened)}
+          onClose={closePage}
+        />
+      )}
 
-      {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={menuFor(menu.game)} onClose={closeMenu} />}
+      {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={[
+        { label: menu.game.direct ? "Play" : "Open launcher", run: () => play(menu.game) },
+        ...actionsFor(menu.game),
+      ]} onClose={closeMenu} />}
       {dialog === "add" && (
         <AddGame
           onClose={() => setDialog(null)}
@@ -247,19 +270,19 @@ function Tracking({ status }: { status: Status | null }) {
   return <p className="tracking">{status.playing.length ? "Playing" : "Tracking"}</p>;
 }
 
-function Card({ game: g, wide, playing, onPlay, onMenu }: {
+function Card({ game: g, wide, playing, onOpen, onMenu }: {
   game: Game;
   wide: boolean;
   playing: boolean;
-  onPlay: () => void;
+  onOpen: () => void;
   onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const name = g.store === "Minecraft" ? g.name : g.name.replace(/^Minecraft: /, "");
+  const name = shortName(g);
   return (
     <button
       className={`card${wide ? " wide" : ""}${g.cover ? " art" : ""}`}
-      title={g.direct ? `Play ${g.name}` : `Open the launcher for ${g.name}`}
-      onClick={onPlay}
+      title={g.name}
+      onClick={onOpen}
       onContextMenu={onMenu}
     >
       <span className="face">

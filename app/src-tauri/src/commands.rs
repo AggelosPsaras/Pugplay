@@ -25,6 +25,8 @@ pub struct Item {
     played: i64,
     last_played: i64,
     direct: bool,
+    /// What opens when the game can't be started directly.
+    launcher: String,
     has_folder: bool,
     cover: Option<String>,
     custom_cover: bool,
@@ -39,6 +41,7 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
             played: e.active + e.game.prior_minutes * 60,
             last_played: e.last_played,
             direct: launchers::direct(&e.game),
+            launcher: launchers::launcher(&e.game.store).0.to_string(),
             has_folder: launchers::folder(&e.game).is_some(),
             custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
             cover: e

@@ -7,6 +7,7 @@ export type Game = {
   played: number;
   lastPlayed: number;
   direct: boolean;
+  launcher: string;
   hasFolder: boolean;
   cover: string | null;
   customCover: boolean;
@@ -29,6 +30,9 @@ export const api = {
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
   status: () => invoke<Status>("status"),
 };
+
+/** Modrinth and CurseForge instances already say where they're from. */
+export const shortName = (g: Game) => (g.store === "Minecraft" ? g.name : g.name.replace(/^Minecraft: /, ""));
 
 export const coverUrl = (file: string) => convertFileSrc(file);
 
