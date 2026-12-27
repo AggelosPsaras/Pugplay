@@ -15,7 +15,6 @@ export type Rotation = {
   running: boolean;
   windowVisible: boolean;
   bannerVisible: boolean;
-  hovered: boolean;
   focused: boolean;
   /** Play is being pressed. */
   pressed: boolean;
@@ -26,7 +25,7 @@ export type Rotation = {
 /** "off" shows no progress line, "paused" holds it where it is. */
 export function rotation(r: Rotation): "off" | "paused" | "going" {
   if (!r.on || r.games < 2 || r.stopped || r.running) return "off";
-  const held = !r.windowVisible || !r.bannerVisible || r.hovered || r.focused || r.pressed || r.busy;
+  const held = !r.windowVisible || !r.bannerVisible || r.focused || r.pressed || r.busy;
   return held ? "paused" : "going";
 }
 

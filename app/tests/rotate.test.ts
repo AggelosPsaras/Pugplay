@@ -4,18 +4,18 @@ import { FADE, meant, nextAfter, rotation, type Rotation } from "../src/rotate.t
 
 const free: Rotation = {
   on: true, games: 5, stopped: false, running: false, windowVisible: true, bannerVisible: true,
-  hovered: false, focused: false, pressed: false, busy: false,
+  focused: false, pressed: false, busy: false,
 };
 const with_ = (r: Partial<Rotation>) => rotation({ ...free, ...r });
 
 test("the banner rotates only when nothing speaks against it", () => {
   assert.equal(rotation(free), "going");
-  for (const r of [{ hovered: true }, { focused: true }, { pressed: true }, { busy: true }, { windowVisible: false }, { bannerVisible: false }]) {
+  for (const r of [{ focused: true }, { pressed: true }, { busy: true }, { windowVisible: false }, { bannerVisible: false }]) {
     assert.equal(with_(r), "paused", JSON.stringify(r));
   }
   for (const r of [{ on: false }, { stopped: true }, { running: true }, { games: 1 }, { games: 0 }]) {
     assert.equal(with_(r), "off", JSON.stringify(r));
-    assert.equal(with_({ ...r, hovered: true }), "off", JSON.stringify(r));
+    assert.equal(with_({ ...r, focused: true }), "off", JSON.stringify(r));
   }
 });
 

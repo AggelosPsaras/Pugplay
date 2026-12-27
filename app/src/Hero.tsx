@@ -72,7 +72,6 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
   // The game before stays for a moment, fading out.
   const [views, setViews] = useState<View[]>([]);
   const [held, setHeld] = useState<string | null>(null);
-  const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [bannerVisible, setBannerVisible] = useState(true);
   const windowVisible = useSyncExternalStore(shown.onChange, shown.visible);
@@ -152,7 +151,6 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
     running: games.some((o) => stateOf(o) === "running"),
     windowVisible,
     bannerVisible,
-    hovered,
     focused,
     pressed: !!held,
     busy,
@@ -164,8 +162,6 @@ export function Hero({ games, featured, stateOf, sinceOf, startingId, rotate, st
       className="hero"
       aria-label={state === "running" ? "Now playing" : "Recently played"}
       style={{ "--fade": `${FADE}ms`, "--every": `${EVERY}s` } as CSSProperties}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
       // Only moving here with Tab counts. Coming back to the window focuses the last button too.
       onKeyUp={(e) => e.key === "Tab" && !e.altKey && setFocused(true)}
       onBlur={() => setFocused(false)}

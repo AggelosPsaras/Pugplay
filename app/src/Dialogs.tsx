@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Game, type Ignored, type Scan } from "./api";
+import { SIZES } from "./cover";
 import { Close } from "./Icons";
 import { scanText } from "./time";
 
@@ -220,10 +221,12 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
   );
 }
 
-export function Settings({ scan, names, onNames, rotate, noMotion, onRotate, onClose, onChanged, onError }: {
+export function Settings({ scan, names, onNames, cover, onCover, rotate, noMotion, onRotate, onClose, onChanged, onError }: {
   scan: Scan | null;
   names: boolean;
   onNames: (on: boolean) => void;
+  cover: number;
+  onCover: (size: number) => void;
   rotate: boolean;
   noMotion: boolean;
   onRotate: (on: boolean) => void;
@@ -271,6 +274,14 @@ export function Settings({ scan, names, onNames, rotate, noMotion, onRotate, onC
         </span>
         <input type="checkbox" role="switch" checked={names} onChange={(e) => onNames(e.target.checked)} />
       </label>
+      <div className="row">
+        <span id="cover-size">Cover size</span>
+        <div className="choice" role="group" aria-labelledby="cover-size">
+          {SIZES.map(([label, size]) => (
+            <button key={size} aria-pressed={cover === size} onClick={() => onCover(size)}>{label}</button>
+          ))}
+        </div>
+      </div>
       <label className="row">
         <span>
           Rotate the banner

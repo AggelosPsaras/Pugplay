@@ -4,6 +4,7 @@ import { api, isMinecraft, plain, type Game, type Running, type Status } from ".
 import { open } from "@tauri-apps/plugin-dialog";
 import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
 import { Card } from "./Card";
+import { coverSize } from "./cover";
 import { GamePage } from "./GamePage";
 import { Hero } from "./Hero";
 import { Plus, Search, Sliders } from "./Icons";
@@ -18,7 +19,6 @@ import pug from "./pug.svg";
 type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
 const SORTS: [Sort, string][] = [["name", "Name"], ["recent", "Recent"], ["played", "Most played"], ["size", "Size"]];
-const COVER = { min: 110, max: 270, normal: 160 };
 const NOTHING: Running[] = [];
 /** Stands beside the launchers as a filter. No launcher has this name. */
 const FAVORITES = "*favorites";
@@ -37,7 +37,7 @@ export default function App() {
   const [store, setStore] = useState("");
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("gridSort") as Sort) || "name");
   const [names, setNames] = useState(() => localStorage.getItem("showNames") === "1");
-  const [cover, setCover] = useState(() => Number(localStorage.getItem("coverSize")) || COVER.normal);
+  const [cover, setCover] = useState(() => coverSize(localStorage.getItem("coverSize")));
   const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -336,20 +336,6 @@ export default function App() {
                 <button key={s} aria-pressed={filter === s} onClick={() => setStore(s)}>{s} <i>{n}</i></button>
               ))}
             </div>
-            <label className="scale">
-              Cover size
-              <input
-                type="range"
-                min={COVER.min}
-                max={COVER.max}
-                step={10}
-                value={cover}
-                onChange={(e) => {
-                  setCover(Number(e.target.value));
-                  localStorage.setItem("coverSize", e.target.value);
-                }}
-              />
-            </label>
             <label className="sort">
               Sort by
               <select
@@ -446,6 +432,11 @@ export default function App() {
         onNames={(on) => {
           setNames(on);
           localStorage.setItem("showNames", on ? "1" : "0");
+        }}
+        cover={cover}
+        onCover={(size) => {
+          setCover(size);
+          localStorage.setItem("coverSize", String(size));
         }}
         rotate={rotate}
         noMotion={noMotion}
