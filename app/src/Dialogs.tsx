@@ -24,7 +24,7 @@ function Dialog({ title, wide, onClose, children }: {
   );
 }
 
-export function AddGame({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string) => void }) {
+export function AddGame({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string, id: string, askFolder: boolean) => void }) {
   const [name, setName] = useState("");
   const [exe, setExe] = useState("");
   const [error, setError] = useState("");
@@ -41,7 +41,7 @@ export function AddGame({ onClose, onAdded }: { onClose: () => void; onAdded: (n
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          api.addGame(name, exe).then(() => onAdded(name.trim()), (x) => setError(String(x)));
+          api.addGame(name, exe).then(([id, ask]) => onAdded(name.trim(), id, ask), (x) => setError(String(x)));
         }}
       >
         <label htmlFor="exe">Program</label>

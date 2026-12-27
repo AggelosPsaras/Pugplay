@@ -29,6 +29,18 @@ fn file_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+fn modified(p: &Path) -> String {
+    let t = fs::metadata(p).and_then(|m| m.modified()).ok();
+    t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs().to_string()).unwrap_or_default()
+}
+
+/// When the newest program in a folder changed, for games with no version to read.
+pub fn newest_exe(dir: &Path) -> String {
+    let exe = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    files.filter(exe).map(|p| modified(&p)).max().unwrap_or_default()
+}
+
 // ---------------------------------------------------------------- Steam
 
 /// Things Steam installs that aren't games you play.
@@ -71,6 +83,8 @@ pub fn steam(root: &Path) -> Vec<Game> {
             }
             let mut g = Game::new("Steam", id, name, Detect::Folder(apps.join("common").join(dir)));
             g.launch = Some(format!("steam://rungameid/{id}"));
+            g.store_size = s("SizeOnDisk").parse().unwrap_or(0);
+            g.version = s("buildid").to_string();
             (g.prior_minutes, g.store_last_played) = prior.get(id).copied().unwrap_or_default();
             out.push(g);
         }
@@ -126,6 +140,8 @@ pub fn epic(manifests: &Path) -> Vec<Game> {
         }
         let (ns, item) = (s("CatalogNamespace"), s("CatalogItemId"));
         let mut g = Game::new("Epic", &app, &name, Detect::Folder(dir.into()));
+        g.store_size = v["InstallSize"].as_i64().unwrap_or(0);
+        g.version = s("AppVersionString");
         let target = if ns.is_empty() || item.is_empty() { app } else { format!("{ns}%3A{item}%3A{app}") };
         g.launch = Some(format!("com.epicgames.launcher://apps/{target}?action=launch&silent=true"));
         out.push(g);
@@ -174,6 +190,7 @@ pub fn riot(programdata: &Path) -> Vec<Game> {
         // Test servers such as PBE install next to the normal game.
         let name = if line == "live" { name } else { format!("{name} ({})", line.to_uppercase()) };
         let mut g = Game::new("Riot", &folder, &name, Detect::Folder(dir.into()));
+        g.version = modified(&d.join(format!("{folder}.manifest")));
         g.exe_names = exes.iter().map(|s| s.to_string()).collect();
         g.launch = client.clone();
         g.launch_args = format!("--launch-product={product} --launch-patchline={line}");
@@ -193,6 +210,10 @@ pub fn hoyo_game(biz: &str, dir: &str, launcher_dir: Option<&str>) -> Game {
         _ => (biz, ""),
     };
     let mut g = Game::new("HoYoPlay", biz, name, Detect::Folder(dir.into()));
+    // Lines such as "game_version=6.3.0".
+    g.version = read(&Path::new(dir).join("config.ini"))
+        .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("game_version=").map(str::to_string)))
+        .unwrap_or_default();
     if !exe.is_empty() {
         g.exe_names.push(exe.into());
     }
@@ -203,30 +224,26 @@ pub fn hoyo_game(biz: &str, dir: &str, launcher_dir: Option<&str>) -> Game {
     g
 }
 
-// ------------------------------------------------- Minecraft, Roblox, Play
+// ------------------------------------------------- Minecraft, Roblox
 
 pub fn minecraft(appdata: &Path) -> Game {
     Game::new("Minecraft", "game", "Minecraft", Detect::Minecraft(appdata.join(".minecraft")))
 }
 
+/// The version folders that hold the player, and not Roblox Studio.
+pub fn roblox_players(versions: &Path) -> Vec<PathBuf> {
+    subdirs(versions).into_iter().filter(|d| d.join("RobloxPlayerBeta.exe").is_file()).collect()
+}
+
 pub fn roblox(localappdata: &Path) -> Vec<Game> {
     let dir = localappdata.join("Roblox/Versions");
-    if !subdirs(&dir).iter().any(|d| d.join("RobloxPlayerBeta.exe").is_file()) {
+    let players = roblox_players(&dir);
+    if players.is_empty() {
         return vec![];
     }
     let mut g = Game::new("Roblox", "player", "Roblox", Detect::Folder(dir));
+    g.version = players.iter().map(|p| file_name(p)).collect::<Vec<_>>().join(" ");
     g.launch = Some("roblox://".into());
-    g.foreground_only = true;
-    vec![g]
-}
-
-pub fn google_play(program_files: &Path) -> Vec<Game> {
-    let dir = program_files.join("Google/Play Games");
-    if !dir.is_dir() {
-        return vec![];
-    }
-    let mut g = Game::new("Google Play", "all", "Google Play Games", Detect::Folder(dir));
-    g.launch = Some("googleplaygames://".into());
     g.foreground_only = true;
     vec![g]
 }
@@ -288,7 +305,8 @@ pub fn scan_all() -> Vec<Game> {
                 ))
                 .and_then(|u| u.get_value::<String, _>("DisplayName"))
                 .unwrap_or_else(|_| file_name(Path::new(&dir)));
-            let mut g = Game::new("Ubisoft", &id, &name, Detect::Folder(dir.into()));
+            let mut g = Game::new("Ubisoft", &id, &name, Detect::Folder(PathBuf::from(&dir)));
+            g.version = newest_exe(Path::new(&dir));
             g.launch = Some(format!("uplay://launch/{id}/0"));
             all.push(g);
         }
@@ -315,7 +333,6 @@ pub fn scan_all() -> Vec<Game> {
         all.push(minecraft(&appdata));
     }
     all.extend(roblox(&local));
-    all.extend(google_play(&env("ProgramFiles")));
     dedupe(all)
 }
 

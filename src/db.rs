@@ -1,10 +1,11 @@
 use crate::minecraft;
 use crate::model::{Detect, Game};
+use crate::size::Count;
 use crate::tracker::Event;
 use chrono::{Local, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension, Result, TransactionBehavior};
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Reopening a game (or restarting the tracker) this soon continues the session.
 const RESUME: i64 = 120;
@@ -140,6 +141,33 @@ impl Db {
         tx.commit()
     }
 
+    pub fn counts(&self) -> Result<HashMap<String, Count>> {
+        let mut q = self.0.prepare("SELECT game_id, bytes, version, at FROM sizes")?;
+        let r = q.query_map([], |r| Ok((r.get(0)?, Count { bytes: r.get(1)?, version: r.get(2)?, at: r.get(3)? })))?;
+        r.collect()
+    }
+
+    /// Saves a count, or forgets it so the game is counted again.
+    pub fn set_count(&self, id: &str, c: Option<&Count>) -> Result<()> {
+        match c {
+            Some(c) => self.0.execute("INSERT OR REPLACE INTO sizes VALUES(?1, ?2, ?3, ?4)", params![id, c.bytes, c.version, c.at])?,
+            None => self.0.execute("DELETE FROM sizes WHERE game_id = ?1", [id])?,
+        };
+        Ok(())
+    }
+
+    /// Install folders the player chose.
+    pub fn folders(&self) -> Result<HashMap<String, PathBuf>> {
+        let mut q = self.0.prepare("SELECT game_id, path FROM game_folders")?;
+        let r = q.query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?;
+        r.collect()
+    }
+
+    pub fn set_folder(&self, id: &str, path: &Path) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO game_folders VALUES(?1, ?2)", params![id, path.to_string_lossy()])?;
+        Ok(())
+    }
+
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         self.0.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
     }
@@ -184,13 +212,22 @@ impl Db {
              CREATE TABLE IF NOT EXISTS covers(
                game_id TEXT PRIMARY KEY REFERENCES games(id), file TEXT NOT NULL, custom INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS sizes(
+               game_id TEXT PRIMARY KEY REFERENCES games(id), bytes INTEGER, version TEXT NOT NULL, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS game_folders(game_id TEXT PRIMARY KEY REFERENCES games(id), path TEXT NOT NULL);
              -- Pictures found automatically. A custom cover goes before these.
              CREATE TABLE IF NOT EXISTS art(
                game_id TEXT PRIMARY KEY REFERENCES games(id), cover TEXT, banner TEXT, checked INTEGER NOT NULL);",
         )?;
-        if c.prepare("SELECT store_last_played FROM games").is_err() {
-            // If another copy adds it at the same moment, that's just as good.
-            let _ = c.execute("ALTER TABLE games ADD COLUMN store_last_played INTEGER NOT NULL DEFAULT 0", []);
+        for (column, kind) in [
+            ("store_last_played", "INTEGER NOT NULL DEFAULT 0"),
+            ("store_size", "INTEGER NOT NULL DEFAULT 0"),
+            ("version", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            if c.prepare(&format!("SELECT {column} FROM games")).is_err() {
+                // If another copy adds it at the same moment, that's just as good.
+                let _ = c.execute(&format!("ALTER TABLE games ADD COLUMN {column} {kind}"), []);
+            }
         }
         Ok(Db(c))
     }
@@ -211,11 +248,20 @@ impl Db {
 
     /// Installed games that aren't ignored.
     pub fn games(&self) -> Result<Vec<Game>> {
-        let mut q = self.0.prepare(
+        self.list("AND ignored = 0")
+    }
+
+    /// Installed games, including ignored ones.
+    pub fn installed(&self) -> Result<Vec<Game>> {
+        self.list("")
+    }
+
+    fn list(&self, only: &str) -> Result<Vec<Game>> {
+        let mut q = self.0.prepare(&format!(
             "SELECT id,name,store,detect_kind,detect_path,launch,launch_args,exe_names,foreground_only,prior_minutes,
-                    store_last_played
-             FROM games WHERE installed = 1 AND ignored = 0 ORDER BY store, name COLLATE NOCASE",
-        )?;
+                    store_last_played,store_size,version
+             FROM games WHERE installed = 1 {only} ORDER BY store, name COLLATE NOCASE"
+        ))?;
         let rows = q.query_map([], |r| {
             let exes: String = r.get(7)?;
             Ok(Game {
@@ -229,6 +275,8 @@ impl Db {
                 foreground_only: r.get(8)?,
                 prior_minutes: r.get(9)?,
                 store_last_played: r.get(10)?,
+                store_size: r.get(11)?,
+                version: r.get(12)?,
             })
         })?;
         rows.collect()
@@ -402,17 +450,18 @@ fn split_days(start: i64, end: i64) -> BTreeMap<String, i64> {
 fn upsert(c: &Connection, g: &Game) -> Result<()> {
     c.execute(
         "INSERT INTO games(id,name,store,detect_kind,detect_path,launch,launch_args,exe_names,foreground_only,prior_minutes,
-                           store_last_played)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+                           store_last_played,store_size,version)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
          ON CONFLICT(id) DO UPDATE SET name=?2, detect_kind=?4, detect_path=?5, launch=?6, launch_args=?7,
            exe_names=?8, foreground_only=?9, installed=1, store_last_played=?11,
+           store_size=?12, version=?13,
            -- Keep the first figure we saw: later Steam totals include time we tracked too.
            prior_minutes = CASE WHEN prior_minutes = 0 AND NOT EXISTS
              (SELECT 1 FROM sessions WHERE game_id = ?1) THEN ?10 ELSE prior_minutes END",
         params![
             g.id, g.name, g.store, g.detect.kind(), g.detect.path().to_string_lossy(),
             g.launch, g.launch_args, g.exe_names.join("|"), g.foreground_only, g.prior_minutes,
-            g.store_last_played
+            g.store_last_played, g.store_size, g.version
         ],
     )?;
     Ok(())

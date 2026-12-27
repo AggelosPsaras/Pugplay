@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, coverUrl, duration, isMinecraft, type Game } from "./api";
+import { ago, bytes, coverUrl, duration, isMinecraft, type Game } from "./api";
 import { Back, Play } from "./Icons";
 import type { MenuItem } from "./Menu";
 
 /** One game's page. Nothing starts until Play is pressed. */
-export function GamePage({ game: g, playing, actions, onPlay, onClose }: {
+export function GamePage({ game: g, back, playing, actions, onPlay, onFolder, onClose }: {
   game: Game;
+  back: string;
   playing: boolean;
   actions: MenuItem[];
   onPlay: () => void;
+  onFolder: () => void;
   onClose: () => void;
 }) {
   const page = useRef<HTMLDivElement>(null);
@@ -49,7 +51,7 @@ export function GamePage({ game: g, playing, actions, onPlay, onClose }: {
     : g.store === "Manual" ? "Added by you" : `From ${g.launcher}`;
   return (
     <div className="page" ref={page} tabIndex={-1} role="region" aria-label={g.name}>
-      <button className="back" onClick={onClose}><Back />Library</button>
+      <button className="back" onClick={onClose}><Back />{back}</button>
       <div className="game">
         <div className="face">
           {g.cover ? <img src={coverUrl(g.cover)} alt="" draggable={false} /> : <span className="name">{name}</span>}
@@ -67,7 +69,18 @@ export function GamePage({ game: g, playing, actions, onPlay, onClose }: {
           {!g.direct && !unchosen && <p className="hint">This one can't be started from here. Press play in {g.launcher} once it opens.</p>}
           <dl>
             <div><dt>Played</dt><dd>{duration(g.played)}</dd></div>
-            <div><dt>Last played</dt><dd>{ago(g.lastPlayed) || "Never"}</dd></div>
+            <div><dt>Last played</dt><dd>{ago(g.lastPlayed) || "Not recorded yet"}</dd></div>
+            <div>
+              <dt>Size</dt>
+              <dd>
+                {g.size !== null && bytes(g.size)}
+                {g.sizeState === "calculating" && "Calculating..."}
+                {g.sizeState === "unknown" && "Unknown"}
+                {g.sizeState === "ask" && <button className="link" onClick={onFolder}>Choose game folder</button>}
+              </dd>
+              {isMinecraft(g) && <small>includes worlds and modpacks</small>}
+              {g.sizeState === "ask" && <small>its program is in a shared folder</small>}
+            </div>
           </dl>
           <div className="actions">
             {actions.map((a) => <button key={a.label} className="quiet" onClick={a.run}>{a.label}</button>)}

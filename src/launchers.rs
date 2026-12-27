@@ -6,14 +6,7 @@ use std::path::PathBuf;
 
 /// Whether starting it goes straight to the game.
 pub fn direct(g: &Game) -> bool {
-    g.launch.is_some() && !matches!(g.store.as_str(), "HoYoPlay" | "Google Play")
-}
-
-pub fn launcher_name(store: &str) -> &str {
-    match store {
-        "Google Play" => "Google Play Games",
-        other => other,
-    }
+    g.launch.is_some() && g.store != "HoYoPlay"
 }
 
 /// The folder to show for "open install folder".
@@ -49,5 +42,5 @@ pub fn play(g: &Game, minecraft: Option<minecraft::Launcher>) -> Result<Opened, 
     if !crate::win::open(target, &g.launch_args) {
         return Err(format!("Windows couldn't start {}", g.name));
     }
-    Ok(if direct(g) { Opened::Game } else { Opened::Launcher(launcher_name(&g.store).into()) })
+    Ok(if direct(g) { Opened::Game } else { Opened::Launcher(g.store.clone()) })
 }

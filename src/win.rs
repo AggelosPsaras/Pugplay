@@ -6,14 +6,14 @@ use crate::minecraft::is_game;
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Console::FreeConsole;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -166,6 +166,65 @@ pub fn autostart_off() -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
+}
+
+/// Runs the current thread at background priority, for both CPU and disk.
+pub fn background_thread() {
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
+/// Folders that hold many different things, wherever Windows keeps them.
+pub fn shared_folders() -> Vec<std::path::PathBuf> {
+    let ids = [
+        &FOLDERID_Desktop, &FOLDERID_PublicDesktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures,
+        &FOLDERID_Videos, &FOLDERID_Music, &FOLDERID_Profile, &FOLDERID_Public, &FOLDERID_LocalAppData,
+        &FOLDERID_RoamingAppData, &FOLDERID_ProgramData, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86,
+        &FOLDERID_UserProgramFiles, &FOLDERID_Windows, &FOLDERID_System,
+    ];
+    let mut out = vec![std::env::temp_dir()];
+    out.extend(std::env::var_os("OneDrive").map(Into::into));
+    for id in ids {
+        let mut p = null_mut();
+        unsafe {
+            if SHGetKnownFolderPath(id, 0, null_mut(), &mut p) == 0 {
+                let len = (0..).take_while(|i| *p.add(*i) != 0).count();
+                out.push(String::from_utf16_lossy(std::slice::from_raw_parts(p, len)).into());
+            }
+            windows_sys::Win32::System::Com::CoTaskMemFree(p as _);
+        }
+    }
+    out
+}
+
+pub struct Drive {
+    /// Such as "C:".
+    pub name: String,
+    pub label: String,
+    pub total: i64,
+    pub free: i64,
+}
+
+/// Fixed drives, not USB sticks or network folders.
+pub fn drives() -> Vec<Drive> {
+    const FIXED: u32 = 3;
+    let all = unsafe { GetLogicalDrives() };
+    let mut out = vec![];
+    for i in (0..26u8).filter(|i| all & (1 << i) != 0) {
+        let name = format!("{}:", (b'A' + i) as char);
+        let root = wide(&format!("{name}\\"));
+        let (mut free, mut total, mut label) = (0u64, 0u64, [0u16; 64]);
+        unsafe {
+            if GetDriveTypeW(root.as_ptr()) != FIXED
+                || GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, null_mut()) == 0
+            {
+                continue;
+            }
+            GetVolumeInformationW(root.as_ptr(), label.as_mut_ptr(), 64, null_mut(), null_mut(), null_mut(), null_mut(), 0);
+        }
+        let len = label.iter().position(|c| *c == 0).unwrap_or(0);
+        out.push(Drive { name, label: String::from_utf16_lossy(&label[..len]), total: total as i64, free: free as i64 });
+    }
+    out
 }
 
 /// Small secrets, kept in Windows Credential Manager.

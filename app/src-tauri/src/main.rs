@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod sizes;
 mod tracking;
 
 use pugplay::{db::Db, win};
@@ -69,6 +70,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         Db::backup(&file, &backup)?;
     }
     app.manage(Store { db: Mutex::new(Db::open(&file)?), covers, finding: Mutex::new(()) });
+    app.manage(sizes::Sizes::start(app.handle().clone(), file.clone()));
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
 
     // Autostart used to run the command-line tracker.
@@ -131,6 +133,9 @@ fn main() {
             commands::open_key_page,
             commands::autostart,
             commands::set_autostart,
+            sizes::refresh_size,
+            sizes::choose_folder,
+            sizes::storage,
             tracking::status,
         ])
         .build(tauri::generate_context!())

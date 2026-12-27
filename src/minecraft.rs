@@ -113,3 +113,47 @@ pub fn installed() -> Vec<Launcher> {
     }
     out
 }
+
+/// Where the installed launchers keep worlds, instances and game files.
+#[cfg(windows)]
+pub fn data_folders() -> Vec<std::path::PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from).unwrap_or_default();
+    let keys: Vec<String> = installed().into_iter().map(|l| l.key).collect();
+    folders_for(&keys, &env("USERPROFILE"), &env("APPDATA"))
+}
+
+pub fn folders_for(launchers: &[String], home: &Path, appdata: &Path) -> Vec<std::path::PathBuf> {
+    let json = |p: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).ok()?).ok();
+    let mut out = vec![];
+    for l in launchers {
+        match l.as_str() {
+            "official" => out.push(appdata.join(".minecraft")),
+            "modrinth" => {
+                let root = appdata.join("ModrinthApp");
+                out.extend(modrinth_custom(&root.join("app.db")));
+                out.push(root);
+            }
+            "curseforge" => {
+                // A custom folder, if one was chosen in CurseForge's settings.
+                if let Some(v) = json(&appdata.join("CurseForge/storage.json")) {
+                    let s = &v["minecraft-settings"];
+                    let inner = s.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(s.clone());
+                    out.extend(inner["minecraftRoot"].as_str().map(Into::into));
+                }
+                out.push(home.join("curseforge/minecraft"));
+            }
+            "prism" => out.push(appdata.join("PrismLauncher")),
+            _ => {}
+        }
+    }
+    out.retain(|p: &std::path::PathBuf| p.is_dir());
+    crate::size::separate(out)
+}
+
+/// Modrinth can keep its data somewhere else. Opened read-only.
+fn modrinth_custom(db: &Path) -> Option<std::path::PathBuf> {
+    use rusqlite::{Connection, OpenFlags};
+    let c = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let dir: Option<String> = c.query_row("SELECT custom_dir FROM settings", [], |r| r.get(0)).ok()?;
+    dir.filter(|d| !d.is_empty()).map(Into::into)
+}

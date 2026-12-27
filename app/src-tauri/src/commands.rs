@@ -1,10 +1,12 @@
 //! What the interface can ask for. `async` keeps slow calls off the window's thread.
 
+use crate::sizes::{self, Sizes};
 use crate::tracking::Tracking;
 use crate::Store;
 use pugplay::covers::{self, CoverProvider, Finder, Shape, SteamGridDb};
 use pugplay::launchers::{self, Opened};
 use pugplay::model::{Detect, Game};
+use pugplay::size::{self, Place, Shown};
 use pugplay::{matcher, minecraft, scan, win};
 use serde::Serialize;
 use std::path::Path;
@@ -20,9 +22,9 @@ fn provider() -> Option<Box<dyn CoverProvider>> {
     Some(Box::new(SteamGridDb::new(&win::secret::get(KEY)?)))
 }
 
-type Res<T> = Result<T, String>;
+pub type Res<T> = Result<T, String>;
 
-fn text(e: impl std::fmt::Display) -> String {
+pub fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
@@ -43,44 +45,60 @@ pub struct Item {
     /// A wide picture for "Continue playing".
     banner: Option<String>,
     custom_cover: bool,
+    /// Bytes on disk, once known.
+    size: Option<i64>,
+    /// "known", "calculating", "unknown" or "ask".
+    size_state: &'static str,
 }
 
 #[tauri::command(async)]
 pub fn library(s: State<Store>) -> Res<Vec<Item>> {
     let entries = s.db().library().map_err(text)?;
     let mc = if entries.iter().any(|e| e.game.id == minecraft::ID) { minecraft_launcher(&s)? } else { None };
+    let (places, counts) = { let db = s.db(); (sizes::places(&db), db.counts().unwrap_or_default()) };
     let file = |f: String| Some(s.covers.join(f)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
     Ok(entries
         .into_iter()
-        .map(|e| Item {
-            played: e.active + e.game.prior_minutes * 60,
-            last_played: e.last_played,
-            direct: launchers::direct(&e.game),
-            launcher: if e.game.id == minecraft::ID {
-                mc.as_ref().map(|l| l.name.clone()).unwrap_or_default()
-            } else {
-                launchers::launcher_name(&e.game.store).to_string()
-            },
-            has_folder: launchers::folder(&e.game).is_some(),
-            custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
-            cover: e.cover.and_then(|c| file(c.0)),
-            banner: e.banner.and_then(file),
-            id: e.game.id,
-            name: e.game.name,
-            store: e.game.store,
+        .map(|e| {
+            let (size, size_state) = match size::shown(&e.game, counts.get(&e.game.id), &places.of(&e.game)) {
+                Shown::Known(b) => (Some(b), "known"),
+                Shown::Calculating => (None, "calculating"),
+                Shown::Unknown => (None, "unknown"),
+                Shown::Ask => (None, "ask"),
+            };
+            Item {
+                size,
+                size_state,
+                played: e.active + e.game.prior_minutes * 60,
+                last_played: e.last_played,
+                direct: launchers::direct(&e.game),
+                launcher: if e.game.id == minecraft::ID {
+                    mc.as_ref().map(|l| l.name.clone()).unwrap_or_default()
+                } else {
+                    e.game.store.clone()
+                },
+                has_folder: launchers::folder(&e.game).is_some(),
+                custom_cover: e.cover.as_ref().is_some_and(|c| c.1),
+                cover: e.cover.and_then(|c| file(c.0)),
+                banner: e.banner.and_then(file),
+                id: e.game.id,
+                name: e.game.name,
+                store: e.game.store,
+            }
         })
         .collect())
 }
 
 #[tauri::command(async)]
-pub fn rescan(s: State<Store>, t: State<Tracking>) -> Res<()> {
+pub fn rescan(s: State<Store>, t: State<Tracking>, z: State<Sizes>) -> Res<()> {
     let games = scan::scan_all();
     s.db().save_scan(&games).map_err(text)?;
     t.refresh();
+    z.wake();
     Ok(())
 }
 
-fn game(s: &Store, id: &str) -> Res<Game> {
+pub fn game(s: &Store, id: &str) -> Res<Game> {
     let games = s.db().games().map_err(text)?;
     games.into_iter().find(|g| g.id == id).ok_or_else(|| "That game is no longer installed".into())
 }
@@ -128,8 +146,9 @@ pub fn set_minecraft_launcher(s: State<Store>, key: String) -> Res<String> {
     Ok(l.name)
 }
 
+/// The new game's id, and whether its folder has to be chosen by hand.
 #[tauri::command(async)]
-pub fn add_game(s: State<Store>, t: State<Tracking>, name: String, exe: String) -> Res<()> {
+pub fn add_game(s: State<Store>, t: State<Tracking>, z: State<Sizes>, name: String, exe: String) -> Res<(String, bool)> {
     let (name, p) = (name.trim(), Path::new(&exe));
     if name.is_empty() {
         return Err("Give the game a name".into());
@@ -139,9 +158,14 @@ pub fn add_game(s: State<Store>, t: State<Tracking>, name: String, exe: String) 
     }
     let mut g = Game::new("Manual", &matcher::norm(&exe), name, Detect::Exe(p.into()));
     g.launch = Some(exe.clone());
-    s.db().add(&g).map_err(text)?;
+    g.version = p.parent().map(scan::newest_exe).unwrap_or_default();
+    let db = s.db();
+    db.add(&g).map_err(text)?;
+    let ask = sizes::places(&db).of(&g) == Place::Ask;
+    drop(db);
     t.refresh();
-    Ok(())
+    z.wake();
+    Ok((g.id, ask))
 }
 
 #[tauri::command(async)]

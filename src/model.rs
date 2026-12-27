@@ -53,6 +53,10 @@ pub struct Game {
     pub prior_minutes: i64,
     /// When the store says it was last played (Unix time), or 0.
     pub store_last_played: i64,
+    /// Bytes on disk according to the store, or 0.
+    pub store_size: i64,
+    /// Changes when the game is updated. Empty if there's no way to tell.
+    pub version: String,
 }
 
 impl Game {
@@ -68,6 +72,8 @@ impl Game {
             foreground_only: false,
             prior_minutes: 0,
             store_last_played: 0,
+            store_size: 0,
+            version: String::new(),
         }
     }
 }

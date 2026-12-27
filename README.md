@@ -32,11 +32,16 @@ Only one copy tracks at a time. If the command-line version is tracking, the app
 | HoYoPlay | Each game | Opens the game's page in HoYoPlay |
 | Minecraft | Java from any launcher, and Bedrock, as one game | Opens the launcher you choose |
 | Roblox | Roblox as a whole | Opens Roblox |
-| Google Play Games | All games together | Opens Google Play Games |
 
 Games started through the Paradox Launcher are tracked by the store they were installed from. Add standalone ones with `pugplay add`.
 
 Minecraft appears when the Minecraft Launcher, Modrinth App, CurseForge or Prism Launcher is installed. The first time you open it, PugPlay asks which one to use.
+
+## Disk space
+
+A game shows the size from Steam's or Epic's own records at once, then a count of the files in its folder, which also includes what the game downloaded by itself. Counting runs at low priority, never while a game is running, and only lists folders. It is repeated after an update, weekly, or with Refresh size. Links to other folders are not followed. The Storage page shows the total, free space per drive and the biggest games.
+
+Minecraft's size is the data folders of its installed launchers, including worlds and modpacks.
 
 ## How tracking works
 
@@ -70,6 +75,7 @@ Both programs end up in `target/release`.
 | `src/minecraft.rs` | Recognises Minecraft and its launchers |
 | `src/launchers.rs` | Starts games or opens their launcher |
 | `src/covers.rs` | Finds cover art, through a `CoverProvider` |
+| `src/size.rs` | Works out how much space games use |
 | `src/db.rs` | SQLite storage and statistics |
 | `src/win.rs` | Windows API calls |
 | `app/src-tauri` | The app: window, tray and commands |

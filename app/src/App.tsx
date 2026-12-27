@@ -1,15 +1,17 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ago, api, coverUrl, duration, isMinecraft, plain, type Game, type Status } from "./api";
+import { ago, api, coverUrl, duration, isMinecraft, plain, sizeText, type Game, type Status } from "./api";
+import { open } from "@tauri-apps/plugin-dialog";
 import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
 import { GamePage } from "./GamePage";
 import { Plus, Search, Sliders } from "./Icons";
+import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
 import pug from "./pug.svg";
 
-type Sort = "recent" | "played" | "name";
+type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
-const SORTS: [Sort, string][] = [["recent", "Recent"], ["played", "Most played"], ["name", "Name"]];
+const SORTS: [Sort, string][] = [["recent", "Recent"], ["played", "Most played"], ["name", "Name"], ["size", "Size"]];
 const RECENT = 5;
 
 const byName = (a: Game, b: Game) => a.name.localeCompare(b.name);
@@ -17,6 +19,7 @@ const ORDER: Record<Sort, (a: Game, b: Game) => number> = {
   recent: (a, b) => b.lastPlayed - a.lastPlayed || byName(a, b),
   played: (a, b) => b.played - a.played || byName(a, b),
   name: byName,
+  size: (a, b) => (b.size ?? -1) - (a.size ?? -1) || byName(a, b),
 };
 
 export default function App() {
@@ -28,6 +31,7 @@ export default function App() {
   const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [page, setPage] = useState<"library" | "storage">("library");
   const [openId, setOpenId] = useState<string | null>(null);
   // Set while choosing a Minecraft launcher; `start` opens it afterwards.
   const [choosing, setChoosing] = useState<{ game: Game; start: boolean } | null>(null);
@@ -51,16 +55,17 @@ export default function App() {
     });
     // Covers can arrive many at a time.
     let soon = 0;
-    const art = listen("covers", () => {
+    const later = () => {
       soon ||= window.setTimeout(() => {
         soon = 0;
         load();
       }, 250);
-    });
+    };
+    const arriving = [listen("covers", later), listen("sizes", later)];
     addEventListener("focus", load);
     return () => {
       clearTimeout(soon);
-      art.then((f) => f());
+      for (const a of arriving) a.then((f) => f());
       off.then((f) => f());
       removeEventListener("focus", load);
     };
@@ -78,6 +83,7 @@ export default function App() {
       if ((e.ctrlKey && e.key === "f") || (e.key === "/" && !typing)) {
         e.preventDefault();
         setOpenId(null);
+        setPage("library");
         search.current?.focus();
         search.current?.select();
       }
@@ -140,6 +146,24 @@ export default function App() {
     setToast({ text: `${g.name} is now ignored`, undo: () => set(false) });
   }
 
+  /** For a game added by hand whose program is in a shared folder. */
+  async function chooseFolder(id: string, name: string) {
+    const folder = await open({ directory: true, title: `Choose the folder ${name} is installed in` });
+    if (!folder) return;
+    await api.chooseFolder(id, folder);
+    await load();
+  }
+
+  function refreshSize(g: Game) {
+    api
+      .refreshSize(g.id)
+      .then(() => {
+        setToast({ text: `Counting ${g.name} again. This waits while a game is running.` });
+        return load();
+      })
+      .catch(fail);
+  }
+
   function refreshCover(g: Game) {
     setToast({ text: `Looking for a cover for ${g.name}` });
     api
@@ -159,6 +183,10 @@ export default function App() {
     // A custom cover stays until it is removed, so there is nothing to refresh.
     if (g.customCover) items.push({ label: "Remove custom cover", run: () => void api.clearCover(g.id).then(load, fail) });
     else items.push({ label: "Refresh cover", run: () => refreshCover(g) });
+    if (g.sizeState !== "ask") items.push({ label: "Refresh size", run: () => refreshSize(g) });
+    if (g.store === "Manual") {
+      items.push({ label: "Choose game folder", run: () => void chooseFolder(g.id, g.name).catch(fail) });
+    }
     items.push({ label: "Ignore this game", run: () => ignore(g) });
     return items;
   }
@@ -168,6 +196,7 @@ export default function App() {
       key={g.id}
       game={g}
       wide={wide}
+      bySize={sort === "size" && !wide}
       playing={playing.has(g.id)}
       onOpen={() => setOpenId(g.id)}
       onMenu={(e) => {
@@ -185,6 +214,20 @@ export default function App() {
     <>
       <header className="top">
         <div className="brand"><img src={pug} alt="" /><span>PugPlay</span></div>
+        <nav>
+          {(["library", "storage"] as const).map((p) => (
+            <button
+              key={p}
+              aria-current={page === p ? "page" : undefined}
+              onClick={() => {
+                setPage(p);
+                setOpenId(null);
+              }}
+            >
+              {p === "library" ? "Library" : "Storage"}
+            </button>
+          ))}
+        </nav>
         <label className="search">
           <Search />
           <input
@@ -196,6 +239,7 @@ export default function App() {
             onChange={(e) => {
               setQuery(e.target.value);
               setOpenId(null);
+              setPage("library");
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
@@ -208,7 +252,12 @@ export default function App() {
         <button className="icon" aria-label="Settings" title="Settings" onClick={() => setDialog("settings")}><Sliders /></button>
       </header>
 
-      <main inert={!!opened}>
+      {page === "storage" && (
+        <main inert={!!opened}>
+          <Storage games={all} onOpen={(g) => setOpenId(g.id)} onError={fail} />
+        </main>
+      )}
+      <main inert={!!opened} hidden={page !== "library"}>
         {browsing && recent.length > 0 && (
           <section>
             <h1>Continue playing</h1>
@@ -251,6 +300,8 @@ export default function App() {
         <GamePage
           key={opened.id}
           game={opened}
+          back={page === "library" ? "Library" : "Storage"}
+          onFolder={() => void chooseFolder(opened.id, opened.name).catch(fail)}
           playing={playing.has(opened.id)}
           actions={actionsFor(opened)}
           onPlay={() => play(opened)}
@@ -265,10 +316,14 @@ export default function App() {
       {dialog === "add" && (
         <AddGame
           onClose={() => setDialog(null)}
-          onAdded={(name) => {
+          onAdded={(name, id, ask) => {
             setDialog(null);
             setToast({ text: `Added ${name}` });
             load().then(() => api.findCovers(true)).catch(fail);
+            if (ask) {
+              setOpenId(id);
+              chooseFolder(id, name).catch(fail);
+            }
           }}
         />
       )}
@@ -315,9 +370,10 @@ function Tracking({ status }: { status: Status | null }) {
   return <p className="tracking">{status.playing.length ? "Playing" : "Tracking"}</p>;
 }
 
-function Card({ game: g, wide, playing, onOpen, onMenu }: {
+function Card({ game: g, wide, bySize, playing, onOpen, onMenu }: {
   game: Game;
   wide: boolean;
+  bySize: boolean;
   playing: boolean;
   onOpen: () => void;
   onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
@@ -343,7 +399,7 @@ function Card({ game: g, wide, playing, onOpen, onMenu }: {
       <span className="info">
         {art && <b>{name}</b>}
         <small>{wide ? `${g.store}, ${ago(g.lastPlayed).toLowerCase()}` : g.store}</small>
-        <small>{duration(g.played)}</small>
+        <small>{bySize ? (g.sizeState === "ask" ? "Unknown" : sizeText(g)) : duration(g.played)}</small>
       </span>
     </button>
   );
