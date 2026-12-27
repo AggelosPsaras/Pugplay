@@ -167,6 +167,7 @@ PugPlay - every launcher, one playtime tracker
             match n {
                 Note::Started { name, .. } => println!("  started  {name}"),
                 Note::Stopped { name, .. } => println!("  stopped  {name}"),
+                Note::Running(_) => {}
                 Note::SaveFailed(e) => eprintln!("  could not save: {e}"),
             }
         });

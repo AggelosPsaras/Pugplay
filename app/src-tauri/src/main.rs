@@ -3,6 +3,7 @@
 mod commands;
 mod sizes;
 mod tracking;
+mod visible;
 
 use pugplay::{db::Db, win};
 use std::path::PathBuf;
@@ -70,6 +71,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         Db::backup(&file, &backup)?;
     }
     app.manage(Store { db: Mutex::new(Db::open(&file)?), covers, finding: Mutex::new(()) });
+    visible::start(app.handle().clone());
     app.manage(sizes::Sizes::start(app.handle().clone(), file.clone()));
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
 
@@ -137,6 +139,7 @@ fn main() {
             sizes::choose_folder,
             sizes::storage,
             tracking::status,
+            visible::visible,
         ])
         .build(tauri::generate_context!())
         .expect("PugPlay could not start")

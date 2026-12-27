@@ -2,6 +2,7 @@ use pugplay::db::Db;
 use pugplay::matcher::{find, Proc};
 use pugplay::minecraft::{self, Launcher};
 use pugplay::model::{Detect, Game};
+use pugplay::runner::arrange;
 use pugplay::scan;
 use pugplay::tracker::{Event, Snapshot, Tracker, IDLE_LIMIT};
 use std::fs;
@@ -347,4 +348,36 @@ fn old_minecraft_entries_become_one() {
     db.merge_minecraft().unwrap();
     let days = db.days(&pugplay::db::local_day(start)).unwrap();
     assert_eq!((days.len(), days.iter().map(|d| d.1).sum::<i64>()), (2, 86400));
+}
+
+#[test]
+fn running_games_are_ordered_by_what_is_in_front() {
+    let mut order = vec![];
+    let mut now = |on: &[&str], front: Option<&str>| {
+        arrange(&mut order, &on.iter().map(|s| s.to_string()).collect(), front);
+        order.join(" ")
+    };
+    assert_eq!(now(&["a"], Some("a")), "a");
+    assert_eq!(now(&["a", "b"], None), "b a"); // just started
+    assert_eq!(now(&["a", "b"], Some("a")), "a b");
+    assert_eq!(now(&["a", "b"], None), "a b"); // looking at PugPlay
+    assert_eq!(now(&["b"], None), "b");
+    assert_eq!(now(&[], None), "");
+}
+
+#[test]
+fn session_timer_continues_after_a_restart() {
+    let mut db = Db::memory().unwrap();
+    let g = Game::new("Steam", "1", "One", Detect::Folder("C:\\One".into()));
+    db.save_scan(&[g.clone()]).unwrap();
+    let t0 = 1_800_000_000;
+    let at = |a: i64, b: i64| [Event::Start { game: g.id.clone(), at: a }, Event::Progress { game: g.id.clone(), at: b, open: b - a, active: 0 }];
+    assert_eq!(db.session_open(&g.id, t0).unwrap(), 0);
+    db.apply(&at(t0, t0 + 600)).unwrap();
+    assert_eq!(db.session_open(&g.id, t0 + 600).unwrap(), 600);
+    // PugPlay restarts: the same session carries on, without the time in between.
+    db.apply(&at(t0 + 700, t0 + 800)).unwrap();
+    assert_eq!(db.session_open(&g.id, t0 + 800).unwrap(), 700);
+    // Much later is a new session.
+    assert_eq!(db.session_open(&g.id, t0 + 5000).unwrap(), 0);
 }

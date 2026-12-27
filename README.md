@@ -4,7 +4,7 @@ Finds the games installed by every launcher on a Windows PC and tracks playtime 
 
 ## Desktop app
 
-`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
+`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Click a game to open its page, then press Play. A running game appears at the top with a session timer, which only updates while the window is visible. Right-click a game to ignore it, refresh or choose its cover, or open its folder. A cover you choose is never replaced.
 
 Covers come from Steam's files on your PC. For everything else, add a free [SteamGridDB](https://www.steamgriddb.com) API key under Advanced in Settings. It is kept in Windows Credential Manager, and only game names are sent. Pictures are saved in `%LOCALAPPDATA%\PugPlay\covers`.
 
@@ -60,7 +60,7 @@ Install [Rust](https://rustup.rs), the Visual Studio C++ Build Tools and [Node.j
 
 - App: in `app`, run `npm install` once, then `npx tauri build --no-bundle`. For development, use `npx tauri dev`.
 - Command line: `cargo build --release`
-- Tests: `cargo test`
+- Tests: `cargo test`, and `npm test` in `app`
 
 Both programs end up in `target/release`.
 

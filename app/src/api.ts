@@ -20,7 +20,10 @@ export const isMinecraft = (g: Game) => g.id === "minecraft:game";
 
 export type Drive = { name: string; label: string; total: number; free: number };
 
-export type Status = { tracking: boolean; playing: string[]; error: string | null };
+/** `since` is when the session timer counts from, in Unix seconds. */
+export type Running = { id: string; since: number };
+
+export type Status = { tracking: boolean; playing: Running[]; client: string[]; error: string | null };
 export type Ignored = [id: string, name: string, store: string];
 
 export const api = {
@@ -48,6 +51,7 @@ export const api = {
   openKeyPage: () => invoke<void>("open_key_page"),
   autostart: () => invoke<boolean>("autostart"),
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
+  visible: () => invoke<boolean>("visible"),
   status: () => invoke<Status>("status"),
 };
 

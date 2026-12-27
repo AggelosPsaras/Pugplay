@@ -109,6 +109,11 @@ impl Tracker {
         ev
     }
 
+    /// Whether a session is open for this game.
+    pub fn is_open(&self, game: &str) -> bool {
+        self.sessions.contains_key(game)
+    }
+
     pub fn close_all(&mut self, ev: &mut Vec<Event>) {
         for (g, ses) in self.sessions.drain() {
             finish(&g, &ses, ev);

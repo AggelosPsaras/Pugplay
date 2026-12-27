@@ -368,6 +368,15 @@ impl Db {
             .optional()
     }
 
+    /// How long the current session has been open, or 0 if it only just started.
+    pub fn session_open(&self, game: &str, now: i64) -> Result<i64> {
+        let Some((id, _, end)) = self.latest(game)? else { return Ok(0) };
+        if now - end > RESUME {
+            return Ok(0);
+        }
+        self.0.query_row("SELECT COALESCE(SUM(open_secs), 0) FROM session_days WHERE session_id = ?1", [id], |r| r.get(0))
+    }
+
     /// Everything is written as it happens, so a crash or shutdown loses seconds at most.
     pub fn apply(&mut self, events: &[Event]) -> Result<()> {
         for e in events {

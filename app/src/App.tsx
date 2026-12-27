@@ -1,10 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ago, api, coverUrl, duration, isMinecraft, plain, sizeText, type Game, type Status } from "./api";
+import { ago, api, coverUrl, duration, isMinecraft, plain, sizeText, type Game, type Running, type Status } from "./api";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
 import { GamePage } from "./GamePage";
 import { Plus, Search, Sliders } from "./Icons";
+import { byRecent, live, toContinue, type State } from "./now";
+import { NowPlaying } from "./NowPlaying";
 import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
 import pug from "./pug.svg";
@@ -13,10 +15,10 @@ type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
 const SORTS: [Sort, string][] = [["recent", "Recent"], ["played", "Most played"], ["name", "Name"], ["size", "Size"]];
 const RECENT = 5;
+const NOTHING: Running[] = [];
 
 const byName = (a: Game, b: Game) => a.name.localeCompare(b.name);
-const ORDER: Record<Sort, (a: Game, b: Game) => number> = {
-  recent: (a, b) => b.lastPlayed - a.lastPlayed || byName(a, b),
+const ORDER: Record<Exclude<Sort, "recent">, (a: Game, b: Game) => number> = {
   played: (a, b) => b.played - a.played || byName(a, b),
   name: byName,
   size: (a, b) => (b.size ?? -1) - (a.size ?? -1) || byName(a, b),
@@ -100,6 +102,10 @@ export default function App() {
   }, []);
 
   const all = games ?? [];
+  const playing = status?.playing ?? NOTHING;
+  const now = live(all, playing);
+  const stateOf = (g: Game): State =>
+    playing.some((p) => p.id === g.id) ? "running" : status?.client.includes(g.id) ? "client" : undefined;
   const stores = useMemo(() => {
     const n = new Map<string, number>();
     for (const g of all) n.set(g.store, (n.get(g.store) ?? 0) + 1);
@@ -111,15 +117,11 @@ export default function App() {
     const q = plain(query);
     return all
       .filter((g) => (!filter || g.store === filter) && plain(g.name).includes(q))
-      .sort(ORDER[sort]);
-  }, [all, query, filter, sort]);
-  const recent = useMemo(
-    () => all.filter((g) => g.lastPlayed > 0).sort(ORDER.recent).slice(0, RECENT),
-    [all],
-  );
+      .sort(sort === "recent" ? byRecent(playing) : ORDER[sort]);
+  }, [all, query, filter, sort, playing]);
+  const recent = useMemo(() => toContinue(all, playing, RECENT), [all, playing]);
   // Gone from the list means ignored or uninstalled, which also closes its page.
   const opened = all.find((g) => g.id === openId);
-  const playing = new Set(status?.playing);
   const browsing = !query && !filter;
 
   function play(g: Game) {
@@ -197,7 +199,7 @@ export default function App() {
       game={g}
       wide={wide}
       bySize={sort === "size" && !wide}
-      playing={playing.has(g.id)}
+      state={stateOf(g)}
       onOpen={() => setOpenId(g.id)}
       onMenu={(e) => {
         e.preventDefault();
@@ -247,7 +249,7 @@ export default function App() {
             }}
           />
         </label>
-        <Tracking status={status} />
+        <Tracking status={status} game={now[0]?.game.name} />
         <button className="icon" aria-label="Add a game" title="Add a game" onClick={() => setDialog("add")}><Plus /></button>
         <button className="icon" aria-label="Settings" title="Settings" onClick={() => setDialog("settings")}><Sliders /></button>
       </header>
@@ -258,6 +260,7 @@ export default function App() {
         </main>
       )}
       <main inert={!!opened} hidden={page !== "library"}>
+        {browsing && now.length > 0 && <NowPlaying games={now} onOpen={(g) => setOpenId(g.id)} />}
         {browsing && recent.length > 0 && (
           <section>
             <h1>Continue playing</h1>
@@ -302,7 +305,8 @@ export default function App() {
           game={opened}
           back={page === "library" ? "Library" : "Storage"}
           onFolder={() => void chooseFolder(opened.id, opened.name).catch(fail)}
-          playing={playing.has(opened.id)}
+          state={stateOf(opened)}
+          since={now.find((l) => l.game.id === opened.id)?.since}
           actions={actionsFor(opened)}
           onPlay={() => play(opened)}
           onClose={closePage}
@@ -310,7 +314,8 @@ export default function App() {
       )}
 
       {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={[
-        { label: menu.game.direct ? "Play" : "Open launcher", run: () => play(menu.game) },
+        // Already open, so there is nothing to start.
+        ...(stateOf(menu.game) ? [] : [{ label: menu.game.direct ? "Play" : "Open launcher", run: () => play(menu.game) }]),
         ...actionsFor(menu.game),
       ]} onClose={closeMenu} />}
       {dialog === "add" && (
@@ -361,20 +366,20 @@ export default function App() {
   );
 }
 
-function Tracking({ status }: { status: Status | null }) {
+function Tracking({ status, game }: { status: Status | null; game?: string }) {
   if (!status) return null;
   if (status.error) return <p className="tracking off" title={status.error}>Tracking failed to start</p>;
   if (!status.tracking) {
     return <p className="tracking off" title="PugPlay takes over when it stops">Another copy is tracking</p>;
   }
-  return <p className="tracking">{status.playing.length ? "Playing" : "Tracking"}</p>;
+  return <p className={game ? "tracking game-on" : "tracking"} title={game}>{game ? `Playing ${game}` : "Tracking"}</p>;
 }
 
-function Card({ game: g, wide, bySize, playing, onOpen, onMenu }: {
+function Card({ game: g, wide, bySize, state, onOpen, onMenu }: {
   game: Game;
   wide: boolean;
   bySize: boolean;
-  playing: boolean;
+  state: State;
   onOpen: () => void;
   onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
@@ -394,7 +399,7 @@ function Card({ game: g, wide, bySize, playing, onOpen, onMenu }: {
         ) : (
           <span className={name.length > 26 ? "name long" : "name"}>{name}</span>
         )}
-        {playing && <span className="now">Playing now</span>}
+        {state && <span className={`now ${state}`}>{state === "running" ? "Running" : "Client open"}</span>}
       </span>
       <span className="info">
         {art && <b>{name}</b>}

@@ -20,7 +20,23 @@ pub enum Cmd {
 pub enum Note<'a> {
     Started { id: &'a str, name: &'a str },
     Stopped { id: &'a str, name: &'a str },
+    /// Games running right now, the one in front first, each with the Unix
+    /// time its session timer counts from. Sent when any of that changes.
+    Running(Vec<(String, i64)>),
     SaveFailed(String),
+}
+
+/// Keeps running games in order: the one last in front, then the newest.
+/// PugPlay's own window being in front changes nothing.
+pub fn arrange(order: &mut Vec<String>, running: &HashSet<String>, front: Option<&str>) {
+    order.retain(|g| running.contains(g));
+    let mut new: Vec<String> = running.iter().filter(|g| !order.contains(g)).cloned().collect();
+    new.sort();
+    order.splice(0..0, new);
+    if let Some(i) = order.iter().position(|g| Some(g.as_str()) == front) {
+        let g = order.remove(i);
+        order.insert(0, g);
+    }
 }
 
 /// Tracks until told to stop. Call `win::single_instance` first.
@@ -31,6 +47,7 @@ pub fn run(db: &mut Db, cmds: &Receiver<Cmd>, mut note: impl FnMut(Note)) {
     let mut names: HashMap<String, String> = HashMap::new();
     let mut scanned: Option<Instant> = None;
     let mut reload = false;
+    let mut order: Vec<String> = vec![];
     loop {
         let rescan = scanned.map_or(true, |t| t.elapsed() >= RESCAN);
         if rescan || reload {
@@ -58,8 +75,18 @@ pub fn run(db: &mut Db, cmds: &Receiver<Cmd>, mut note: impl FnMut(Note)) {
             }
         }
         let now = chrono::Utc::now().timestamp();
-        let events = tracker.tick(&Snapshot { now, running, foreground, idle_secs: idle.secs() });
+        let snap = Snapshot { now, running, foreground, idle_secs: idle.secs() };
+        let events = tracker.tick(&snap);
         save(db, &events, &names, &mut note);
+
+        // What is running, not what has a session: a session outlives its game for a moment.
+        let on = snap.running.iter().filter(|g| tracker.is_open(g)).cloned().collect();
+        let before = order.clone();
+        arrange(&mut order, &on, snap.foreground.as_deref());
+        if order != before || events.iter().any(|e| matches!(e, Event::Start { .. })) {
+            let since = |g: &String| (g.clone(), now - db.session_open(g, now).unwrap_or(0));
+            note(Note::Running(order.iter().map(since).collect()));
+        }
 
         match cmds.recv_timeout(TICK) {
             Err(RecvTimeoutError::Timeout) => {}

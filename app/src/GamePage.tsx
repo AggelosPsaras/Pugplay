@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { ago, bytes, coverUrl, duration, isMinecraft, type Game } from "./api";
 import { Back, Play } from "./Icons";
 import type { MenuItem } from "./Menu";
+import type { State } from "./now";
+import { Timer } from "./NowPlaying";
 
 /** One game's page. Nothing starts until Play is pressed. */
-export function GamePage({ game: g, back, playing, actions, onPlay, onFolder, onClose }: {
+export function GamePage({ game: g, back, state, since, actions, onPlay, onFolder, onClose }: {
   game: Game;
   back: string;
-  playing: boolean;
+  /** Set when it is open already, so starting it again is blocked. */
+  state: State;
+  since?: number;
   actions: MenuItem[];
   onPlay: () => void;
   onFolder: () => void;
@@ -60,11 +64,12 @@ export function GamePage({ game: g, back, playing, actions, onPlay, onFolder, on
           <h1>{name}</h1>
           <p className="from">{from}</p>
           <div className="start">
-            <button className="play" disabled={starting} onClick={() => { setStarting(true); onPlay(); }}>
+            <button className="play" disabled={starting || !!state} onClick={() => { setStarting(true); onPlay(); }}>
               <Play />
-              {g.direct ? (starting ? "Starting" : "Play") : unchosen ? "Choose a launcher" : `Open ${g.launcher}`}
+              {state === "running" ? "Running" : state ? "Client open" : g.direct ? (starting ? "Starting" : "Play") : unchosen ? "Choose a launcher" : `Open ${g.launcher}`}
             </button>
-            {playing && <span className="on">Playing now</span>}
+            {since !== undefined && <span className="on"><Timer since={since} /> this session</span>}
+            {state === "client" && <span className="on">Time counts once a match starts</span>}
           </div>
           {!g.direct && !unchosen && <p className="hint">This one can't be started from here. Press play in {g.launcher} once it opens.</p>}
           <dl>

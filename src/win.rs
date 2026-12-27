@@ -168,6 +168,24 @@ pub fn autostart_off() -> std::io::Result<()> {
     }
 }
 
+/// Whether any part of a window shows on screen: not minimised, closed or
+/// covered by other windows. Checks a grid of points.
+pub fn can_be_seen(window: isize) -> bool {
+    const STEPS: i32 = 8;
+    let h = window as HWND;
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        if IsWindowVisible(h) == 0 || IsIconic(h) != 0 || GetWindowRect(h, &mut r) == 0 {
+            return false;
+        }
+        let at = |from: i32, to: i32, i: i32| from + (to - from) * (2 * i + 1) / (2 * STEPS);
+        (0..STEPS * STEPS).any(|i| {
+            let p = POINT { x: at(r.left, r.right, i % STEPS), y: at(r.top, r.bottom, i / STEPS) };
+            GetAncestor(WindowFromPoint(p), GA_ROOT) == h
+        })
+    }
+}
+
 /// Runs the current thread at background priority, for both CPU and disk.
 pub fn background_thread() {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };

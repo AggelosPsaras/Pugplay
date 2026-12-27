@@ -10,11 +10,21 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter, State};
 
+#[derive(Clone, Serialize)]
+struct Running {
+    id: String,
+    /// Unix time the session timer counts from.
+    since: i64,
+}
+
 #[derive(Clone, Default, Serialize)]
 pub struct Status {
     /// False while another copy, such as the command line, is tracking.
     tracking: bool,
-    playing: Vec<String>,
+    /// Running games, the one in front first.
+    playing: Vec<Running>,
+    /// Games whose client is open, which isn't the same as playing.
+    client: Vec<String>,
     error: Option<String>,
 }
 
@@ -47,8 +57,12 @@ impl Tracking {
             };
             update(&|s| s.tracking = true);
             runner::run(&mut db, &rx, |n| match n {
-                Note::Started { id, .. } => update(&|s| s.playing.push(id.to_string())),
-                Note::Stopped { id, .. } => update(&|s| s.playing.retain(|p| p != id)),
+                Note::Running(games) => update(&|s| {
+                    s.playing = games.iter().map(|(id, since)| Running { id: id.clone(), since: *since }).collect();
+                }),
+                // Totals and "last played" are final now.
+                Note::Stopped { .. } => update(&|_| {}),
+                Note::Started { .. } => {}
                 Note::SaveFailed(e) => eprintln!("could not save: {e}"),
             });
         });
