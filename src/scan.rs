@@ -71,15 +71,15 @@ pub fn steam(root: &Path) -> Vec<Game> {
             }
             let mut g = Game::new("Steam", id, name, Detect::Folder(apps.join("common").join(dir)));
             g.launch = Some(format!("steam://rungameid/{id}"));
-            g.prior_minutes = prior.get(id).copied().unwrap_or(0);
+            (g.prior_minutes, g.store_last_played) = prior.get(id).copied().unwrap_or_default();
             out.push(g);
         }
     }
     out
 }
 
-/// Total minutes per game, from the most recently used Steam account.
-fn steam_playtime(root: &Path) -> HashMap<String, i64> {
+/// Total minutes and last played time per game, from the most recently used Steam account.
+fn steam_playtime(root: &Path) -> HashMap<String, (i64, i64)> {
     let newest = subdirs(&root.join("userdata"))
         .into_iter()
         .map(|d| d.join("config/localconfig.vdf"))
@@ -92,7 +92,12 @@ fn steam_playtime(root: &Path) -> HashMap<String, i64> {
     };
     apps.entries()
         .iter()
-        .filter_map(|(id, n)| Some((id.clone(), n.get("Playtime")?.text()?.parse().ok()?)))
+        .map(|(id, n)| {
+            let num = |k| n.get(k).and_then(|v| v.text()).and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+            // Steam writes a date in 1970 when it doesn't know.
+            let last = Some(num("LastPlayed")).filter(|t| *t > 1_000_000_000).unwrap_or(0);
+            (id.clone(), (num("Playtime"), last))
+        })
         .collect()
 }
 

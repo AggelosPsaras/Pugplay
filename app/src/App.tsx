@@ -1,0 +1,280 @@
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { ago, api, coverUrl, duration, plain, type Game, type Status } from "./api";
+import { AddGame, Settings } from "./Dialogs";
+import { Plus, Search, Sliders } from "./Icons";
+import { Menu, type MenuItem } from "./Menu";
+import pug from "./pug.svg";
+
+type Sort = "recent" | "played" | "name";
+type Toast = { text: string; bad?: boolean; undo?: () => void };
+const SORTS: [Sort, string][] = [["recent", "Recent"], ["played", "Most played"], ["name", "Name"]];
+const RECENT = 5;
+
+const byName = (a: Game, b: Game) => a.name.localeCompare(b.name);
+const ORDER: Record<Sort, (a: Game, b: Game) => number> = {
+  recent: (a, b) => b.lastPlayed - a.lastPlayed || byName(a, b),
+  played: (a, b) => b.played - a.played || byName(a, b),
+  name: byName,
+};
+
+export default function App() {
+  const [games, setGames] = useState<Game[] | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [query, setQuery] = useState("");
+  const [store, setStore] = useState("");
+  const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("sort") as Sort) || "recent");
+  const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const starting = useRef(new Map<string, number>());
+
+  const fail = useCallback((e: unknown) => setToast({ text: String(e), bad: true }), []);
+  const load = useCallback(() => api.library().then(setGames, fail), [fail]);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  useEffect(() => {
+    load();
+    // Anything installed since the last scan.
+    api.rescan().then(load, fail);
+    api.status().then(setStatus, fail);
+    const off = listen<Status>("status", (e) => {
+      setStatus(e.payload);
+      load();
+    });
+    addEventListener("focus", load);
+    return () => {
+      off.then((f) => f());
+      removeEventListener("focus", load);
+    };
+  }, [load, fail]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.undo ? 8000 : 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement;
+      if ((e.ctrlKey && e.key === "f") || (e.key === "/" && !typing)) {
+        e.preventDefault();
+        search.current?.select();
+      }
+    };
+    const noMenu = (e: Event) => {
+      if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+    };
+    addEventListener("keydown", key);
+    addEventListener("contextmenu", noMenu);
+    return () => {
+      removeEventListener("keydown", key);
+      removeEventListener("contextmenu", noMenu);
+    };
+  }, []);
+
+  const all = games ?? [];
+  const stores = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const g of all) n.set(g.store, (n.get(g.store) ?? 0) + 1);
+    return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [all]);
+  // The last game of a launcher can be ignored while it's the chosen filter.
+  const filter = stores.some(([s]) => s === store) ? store : "";
+  const shown = useMemo(() => {
+    const q = plain(query);
+    return all
+      .filter((g) => (!filter || g.store === filter) && plain(g.name).includes(q))
+      .sort(ORDER[sort]);
+  }, [all, query, filter, sort]);
+  const recent = useMemo(
+    () => all.filter((g) => g.lastPlayed > 0).sort(ORDER.recent).slice(0, RECENT),
+    [all],
+  );
+  const playing = new Set(status?.playing);
+  const browsing = !query && !filter;
+
+  function play(g: Game) {
+    // A double click must not start the game twice.
+    const now = Date.now();
+    if (now - (starting.current.get(g.id) ?? 0) < 4000) return;
+    starting.current.set(g.id, now);
+    api.play(g.id).then(
+      (launcher) =>
+        setToast({ text: launcher ? `Opened ${launcher}. Press play there to start ${g.name}.` : `Starting ${g.name}` }),
+      fail,
+    );
+  }
+
+  function ignore(g: Game) {
+    const set = (on: boolean) => api.setIgnored(g.id, on).then(load, fail);
+    set(true);
+    setToast({ text: `${g.name} is now ignored`, undo: () => set(false) });
+  }
+
+  async function chooseCover(g: Game) {
+    const f = await open({
+      title: `Cover for ${g.name}`,
+      filters: [{ name: "Pictures", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    if (f) api.setCover(g.id, f).then(load, fail);
+  }
+
+  function menuFor(g: Game): MenuItem[] {
+    const items = [{ label: g.direct ? "Play" : "Open launcher", run: () => play(g) }];
+    if (g.hasFolder) items.push({ label: "Open install folder", run: () => void api.openFolder(g.id).catch(fail) });
+    items.push({ label: "Set custom cover", run: () => void chooseCover(g).catch(fail) });
+    if (g.customCover) items.push({ label: "Remove custom cover", run: () => void api.clearCover(g.id).then(load, fail) });
+    items.push({ label: "Ignore this game", run: () => ignore(g) });
+    return items;
+  }
+
+  const card = (g: Game, wide = false) => (
+    <Card
+      key={g.id}
+      game={g}
+      wide={wide}
+      playing={playing.has(g.id)}
+      onPlay={() => play(g)}
+      onMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        // The menu key reports no useful position.
+        const mouse = e.clientX > 0 && e.button === 2;
+        setMenu({ x: mouse ? e.clientX : r.left + 16, y: mouse ? e.clientY : r.top + 16, game: g });
+      }}
+    />
+  );
+
+  return (
+    <>
+      <header className="top">
+        <div className="brand"><img src={pug} alt="" /><span>PugPlay</span></div>
+        <label className="search">
+          <Search />
+          <input
+            ref={search}
+            type="search"
+            placeholder="Search your games"
+            aria-label="Search your games"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQuery("");
+              if (e.key === "Enter" && query && shown.length === 1) play(shown[0]);
+            }}
+          />
+        </label>
+        <Tracking status={status} />
+        <button className="icon" aria-label="Add a game" title="Add a game" onClick={() => setDialog("add")}><Plus /></button>
+        <button className="icon" aria-label="Settings" title="Settings" onClick={() => setDialog("settings")}><Sliders /></button>
+      </header>
+
+      <main>
+        {browsing && recent.length > 0 && (
+          <section>
+            <h1>Continue playing</h1>
+            <div className="recent">{recent.map((g) => card(g, true))}</div>
+          </section>
+        )}
+
+        <section>
+          <div className="bar">
+            <div className="stores" role="group" aria-label="Launcher">
+              <button aria-pressed={!filter} onClick={() => setStore("")}>All <i>{all.length}</i></button>
+              {stores.map(([s, n]) => (
+                <button key={s} aria-pressed={filter === s} onClick={() => setStore(s)}>{s} <i>{n}</i></button>
+              ))}
+            </div>
+            <label className="sort">
+              Sort by
+              <select
+                value={sort}
+                onChange={(e) => {
+                  setSort(e.target.value as Sort);
+                  localStorage.setItem("sort", e.target.value);
+                }}
+              >
+                {SORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="grid">{shown.map((g) => card(g))}</div>
+          {games && shown.length === 0 && (
+            <div className="empty">
+              <img src={pug} alt="" />
+              <p>{all.length ? `Nothing here matches "${query}"` : "No games found yet"}</p>
+              <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>
+            </div>
+          )}
+        </section>
+      </main>
+
+      {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={menuFor(menu.game)} onClose={closeMenu} />}
+      {dialog === "add" && (
+        <AddGame
+          onClose={() => setDialog(null)}
+          onAdded={(name) => {
+            setDialog(null);
+            setToast({ text: `Added ${name}` });
+            load();
+          }}
+        />
+      )}
+      {dialog === "settings" && <Settings onClose={() => setDialog(null)} onChanged={load} onError={fail} />}
+      <div className="toasts" role="status">
+        {toast && (
+          <div className={toast.bad ? "toast bad" : "toast"}>
+            {toast.text}
+            {toast.undo && <button onClick={() => { toast.undo!(); setToast(null); }}>Undo</button>}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Tracking({ status }: { status: Status | null }) {
+  if (!status) return null;
+  if (status.error) return <p className="tracking off" title={status.error}>Tracking failed to start</p>;
+  if (!status.tracking) {
+    return <p className="tracking off" title="PugPlay takes over when it stops">Another copy is tracking</p>;
+  }
+  return <p className="tracking">{status.playing.length ? "Playing" : "Tracking"}</p>;
+}
+
+function Card({ game: g, wide, playing, onPlay, onMenu }: {
+  game: Game;
+  wide: boolean;
+  playing: boolean;
+  onPlay: () => void;
+  onMenu: (e: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  const name = g.store === "Minecraft" ? g.name : g.name.replace(/^Minecraft: /, "");
+  return (
+    <button
+      className={`card${wide ? " wide" : ""}${g.cover ? " art" : ""}`}
+      title={g.direct ? `Play ${g.name}` : `Open the launcher for ${g.name}`}
+      onClick={onPlay}
+      onContextMenu={onMenu}
+    >
+      <span className="face">
+        {g.cover ? (
+          <img src={coverUrl(g.cover)} alt="" loading="lazy" decoding="async" draggable={false} />
+        ) : (
+          <span className={name.length > 26 ? "name long" : "name"}>{name}</span>
+        )}
+        {playing && <span className="now">Playing now</span>}
+      </span>
+      <span className="info">
+        {g.cover && <b>{name}</b>}
+        <small>{wide ? `${g.store}, ${ago(g.lastPlayed).toLowerCase()}` : g.store}</small>
+        <small>{duration(g.played)}</small>
+      </span>
+    </button>
+  );
+}

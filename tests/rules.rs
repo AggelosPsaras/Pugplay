@@ -37,10 +37,10 @@ fn steam_reads_games_and_old_playtime() {
     t.put("steamapps/appmanifest_570.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"570\"\n\t\"name\"\t\t\"Dota \\\"2\\\"\"\n\t\"installdir\"\t\t\"dota 2 beta\"\n}");
     t.put("steamapps/appmanifest_228980.acf", r#""AppState" { "appid" "228980" "name" "Redist" "installdir" "x" }"#);
     t.put("steamapps/appmanifest_1.acf", r#""AppState" { "appid" "1"#); // half-written file
-    t.put("userdata/5/config/localconfig.vdf", r#""UserLocalConfigStore" { "Software" { "valve" { "Steam" { "Apps" { "570" { "Playtime" "125" } } } } } }"#);
+    t.put("userdata/5/config/localconfig.vdf", r#""UserLocalConfigStore" { "Software" { "valve" { "Steam" { "Apps" { "570" { "Playtime" "125" "LastPlayed" "1700000000" } } } } } }"#);
     let g = scan::steam(&t.0);
     assert_eq!(names(&g), ["Dota \"2\""]);
-    assert_eq!(g[0].prior_minutes, 125);
+    assert_eq!((g[0].prior_minutes, g[0].store_last_played), (125, 1_700_000_000));
     assert_eq!(g[0].launch.as_deref(), Some("steam://rungameid/570"));
 }
 
@@ -209,6 +209,45 @@ fn lingering_apps_only_count_in_use() {
     let ev = sim(&mut t, 0, 5000, true, true, |n| (n - 600).max(0));
     assert_eq!(ends(&ev), 1);
     assert!(sums(&ev).1 <= 610, "{:?}", sums(&ev));
+}
+
+#[test]
+fn library_entries_and_old_databases() {
+    let t = Tmp::new("db");
+    let file = t.0.join("a.db");
+    // A database from the first version, with playtime in it.
+    let c = rusqlite::Connection::open(&file).unwrap();
+    c.execute_batch(
+        "CREATE TABLE games(id TEXT PRIMARY KEY, name TEXT NOT NULL, store TEXT NOT NULL, detect_kind TEXT NOT NULL,
+           detect_path TEXT NOT NULL, launch TEXT, launch_args TEXT NOT NULL DEFAULT '', exe_names TEXT NOT NULL DEFAULT '',
+           foreground_only INTEGER NOT NULL DEFAULT 0, prior_minutes INTEGER NOT NULL DEFAULT 0,
+           installed INTEGER NOT NULL DEFAULT 1, ignored INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE sessions(id INTEGER PRIMARY KEY, game_id TEXT NOT NULL REFERENCES games(id),
+           started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL);
+         CREATE TABLE session_days(session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+           day TEXT NOT NULL, open_secs INTEGER NOT NULL, active_secs INTEGER NOT NULL, PRIMARY KEY(session_id, day));
+         INSERT INTO games(id,name,store,detect_kind,detect_path) VALUES('steam:1','One','Steam','folder','C:\\One');
+         INSERT INTO sessions VALUES(1,'steam:1',1800000000,1800000900);
+         INSERT INTO session_days VALUES(1,'2027-01-15',900,600);",
+    ).unwrap();
+    drop(c);
+    Db::backup(&file, &t.0.join("b.db")).unwrap();
+    for f in ["a.db", "b.db"] {
+        let db = Db::open(&t.0.join(f)).unwrap();
+        let e = &db.library().unwrap()[0];
+        assert_eq!((e.active, e.last_played, e.cover.is_none()), (600, 1_800_000_900, true));
+    }
+    let mut db = Db::open(&file).unwrap();
+    let mut g = db.games().unwrap().remove(0);
+    g.store_last_played = 1_900_000_000; // played on another PC
+    db.save_scan(&[g]).unwrap();
+    assert_eq!(db.set_cover("steam:1", Some("x.png"), true).unwrap(), None);
+    let e = &db.library().unwrap()[0];
+    assert_eq!((e.last_played, e.cover.clone()), (1_900_000_000, Some(("x.png".into(), true))));
+    assert_eq!(db.set_cover("steam:1", None, true).unwrap().as_deref(), Some("x.png"));
+    db.set_ignored("steam:1", true).unwrap();
+    assert!(db.library().unwrap().is_empty());
+    assert_eq!(db.ignored().unwrap()[0].1, "One");
 }
 
 #[test]

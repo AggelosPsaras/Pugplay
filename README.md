@@ -2,9 +2,15 @@
 
 Finds the games installed by every launcher on a Windows PC and tracks playtime across all of them in one place.
 
-## Usage
+## Desktop app
 
-Run `pugplay.exe` to list your games and start tracking. From a terminal:
+`pugplay-app.exe` shows your library and tracks while it runs. Closing the window leaves it tracking in the system tray; use Quit in the tray menu to stop it. Right-click a game to ignore it, set its cover or open its folder.
+
+Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
+
+## Command line
+
+`pugplay.exe` uses the same database. Run it alone to list your games and start tracking, or use:
 
 | Command | What it does |
 | --- | --- |
@@ -14,7 +20,7 @@ Run `pugplay.exe` to list your games and start tracking. From a terminal:
 | `pugplay play <name>` | Start a game |
 | `pugplay add <name> <exe>` | Add a game the scan missed |
 | `pugplay ignore <name>` | Leave a game out (`unignore` to undo) |
-| `pugplay autostart on\|off` | Track in the background from sign-in |
+| `pugplay autostart on\|off` | Start the app in the tray at sign-in, or the background tracker if the app is not next to `pugplay.exe` |
 
 ## Supported launchers
 
@@ -22,7 +28,7 @@ Run `pugplay.exe` to list your games and start tracking. From a terminal:
 | --- | --- | --- |
 | Steam, Epic, Ubisoft Connect, Riot | Each game | Yes |
 | HoYoPlay | Each game | Opens the game's page in HoYoPlay |
-| Modrinth, CurseForge | Each Minecraft instance | No |
+| Modrinth, CurseForge | Each Minecraft instance | Opens the launcher |
 | Roblox | Roblox as a whole | Opens Roblox |
 | Google Play Games | All games together | Opens Google Play Games |
 
@@ -41,7 +47,13 @@ PugPlay reads program paths, plus the command line of Java programs to tell Mine
 
 ## Building
 
-Install [Rust](https://rustup.rs), then run `cargo build --release`. Run the tests with `cargo test`.
+Install [Rust](https://rustup.rs), the Visual Studio C++ Build Tools and [Node.js](https://nodejs.org).
+
+- App: in `app`, run `npm install` once, then `npx tauri build --no-bundle`. For development, use `npx tauri dev`.
+- Command line: `cargo build --release`
+- Tests: `cargo test`
+
+Both programs end up in `target/release`.
 
 ## Code
 
@@ -50,5 +62,9 @@ Install [Rust](https://rustup.rs), then run `cargo build --release`. Run the tes
 | `src/scan.rs` | Finds games for each launcher |
 | `src/matcher.rs` | Matches running programs to games |
 | `src/tracker.rs` | Turns snapshots into sessions |
+| `src/runner.rs` | The tracking loop, shared by both programs |
+| `src/launchers.rs` | Starts games or opens their launcher |
 | `src/db.rs` | SQLite storage and statistics |
 | `src/win.rs` | Windows API calls |
+| `app/src-tauri` | The app: window, tray and commands |
+| `app/src` | The interface, in React |

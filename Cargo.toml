@@ -1,3 +1,8 @@
+[workspace]
+members = ["app/src-tauri"]
+# Plain cargo commands build only the command line; the app needs its interface built first.
+default-members = ["."]
+
 [package]
 name = "pugplay"
 version = "0.1.0"

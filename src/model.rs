@@ -52,6 +52,8 @@ pub struct Game {
     pub foreground_only: bool,
     /// Minutes the store already recorded before we started tracking.
     pub prior_minutes: i64,
+    /// When the store says it was last played (Unix time), or 0.
+    pub store_last_played: i64,
 }
 
 impl Game {
@@ -66,6 +68,7 @@ impl Game {
             exe_names: vec![],
             foreground_only: false,
             prior_minutes: 0,
+            store_last_played: 0,
         }
     }
 }

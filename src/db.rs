@@ -2,6 +2,7 @@ use crate::model::{Detect, Game};
 use crate::tracker::Event;
 use chrono::{Local, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension, Result};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Reopening a game (or restarting the tracker) this soon continues the session.
@@ -20,6 +21,16 @@ pub struct GameStat {
     pub prior_minutes: i64,
 }
 
+/// One game as shown in the library.
+pub struct Entry {
+    pub game: Game,
+    /// Played seconds PugPlay has tracked. Time from before that is in `game.prior_minutes`.
+    pub active: i64,
+    pub last_played: i64,
+    /// File name, and whether the player chose it.
+    pub cover: Option<(String, bool)>,
+}
+
 pub fn local_day(ts: i64) -> String {
     Local.timestamp_opt(ts, 0).single().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
@@ -30,6 +41,14 @@ impl Db {
     }
     pub fn memory() -> Result<Db> {
         Self::init(Connection::open_in_memory()?)
+    }
+
+    /// Copies the database, including anything not yet merged into the main file.
+    pub fn backup(from: &Path, to: &Path) -> Result<()> {
+        let c = Connection::open(from)?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        c.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+        Ok(())
     }
 
     fn init(c: Connection) -> Result<Db> {
@@ -52,8 +71,14 @@ impl Db {
              CREATE TABLE IF NOT EXISTS session_days(
                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                day TEXT NOT NULL, open_secs INTEGER NOT NULL, active_secs INTEGER NOT NULL,
-               PRIMARY KEY(session_id, day));",
+               PRIMARY KEY(session_id, day));
+             CREATE TABLE IF NOT EXISTS covers(
+               game_id TEXT PRIMARY KEY REFERENCES games(id), file TEXT NOT NULL, custom INTEGER NOT NULL);",
         )?;
+        if c.prepare("SELECT store_last_played FROM games").is_err() {
+            // If another copy adds it at the same moment, that's just as good.
+            let _ = c.execute("ALTER TABLE games ADD COLUMN store_last_played INTEGER NOT NULL DEFAULT 0", []);
+        }
         Ok(Db(c))
     }
 
@@ -74,7 +99,8 @@ impl Db {
     /// Installed games that aren't ignored.
     pub fn games(&self) -> Result<Vec<Game>> {
         let mut q = self.0.prepare(
-            "SELECT id,name,store,detect_kind,detect_path,launch,launch_args,exe_names,foreground_only,prior_minutes
+            "SELECT id,name,store,detect_kind,detect_path,launch,launch_args,exe_names,foreground_only,prior_minutes,
+                    store_last_played
              FROM games WHERE installed = 1 AND ignored = 0 ORDER BY store, name COLLATE NOCASE",
         )?;
         let rows = q.query_map([], |r| {
@@ -89,9 +115,54 @@ impl Db {
                 exe_names: exes.split('|').filter(|s| !s.is_empty()).map(String::from).collect(),
                 foreground_only: r.get(8)?,
                 prior_minutes: r.get(9)?,
+                store_last_played: r.get(10)?,
             })
         })?;
         rows.collect()
+    }
+
+    /// Everything on show in the library, with how much and when it was played.
+    pub fn library(&self) -> Result<Vec<Entry>> {
+        let mut played: HashMap<String, (i64, i64)> = HashMap::new();
+        let mut q = self.0.prepare(
+            "SELECT s.game_id, MAX(s.ended_at), COALESCE(SUM(d.active_secs), 0)
+             FROM sessions s LEFT JOIN session_days d ON d.session_id = s.id GROUP BY s.game_id",
+        )?;
+        for r in q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+            let (id, v) = r?;
+            played.insert(id, v);
+        }
+        let mut covers: HashMap<String, (String, bool)> = HashMap::new();
+        let mut q = self.0.prepare("SELECT game_id, file, custom FROM covers")?;
+        for r in q.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+            let (id, v) = r?;
+            covers.insert(id, v);
+        }
+        Ok(self
+            .games()?
+            .into_iter()
+            .map(|game| {
+                let (last, active) = played.get(&game.id).copied().unwrap_or_default();
+                Entry { last_played: last.max(game.store_last_played), active, cover: covers.remove(&game.id), game }
+            })
+            .collect())
+    }
+
+    /// Id, name and store of everything being left out.
+    pub fn ignored(&self) -> Result<Vec<(String, String, String)>> {
+        let mut q = self.0.prepare("SELECT id, name, store FROM games WHERE ignored = 1 ORDER BY name COLLATE NOCASE")?;
+        let r = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        r.collect()
+    }
+
+    /// Sets or removes a game's cover. Returns the file it replaces.
+    pub fn set_cover(&self, id: &str, file: Option<&str>, custom: bool) -> Result<Option<String>> {
+        let old = self.0.query_row("SELECT file FROM covers WHERE game_id = ?1", [id], |r| r.get(0)).optional()?;
+        match file {
+            Some(f) => self.0.execute("INSERT OR REPLACE INTO covers VALUES(?1, ?2, ?3)", params![id, f, custom])?,
+            None => self.0.execute("DELETE FROM covers WHERE game_id = ?1", [id])?,
+        };
+        Ok(old)
     }
 
     pub fn set_ignored(&self, name: &str, ignored: bool) -> Result<usize> {
@@ -175,16 +246,18 @@ impl Db {
 
 fn upsert(c: &Connection, g: &Game) -> Result<()> {
     c.execute(
-        "INSERT INTO games(id,name,store,detect_kind,detect_path,launch,launch_args,exe_names,foreground_only,prior_minutes)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+        "INSERT INTO games(id,name,store,detect_kind,detect_path,launch,launch_args,exe_names,foreground_only,prior_minutes,
+                           store_last_played)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
          ON CONFLICT(id) DO UPDATE SET name=?2, detect_kind=?4, detect_path=?5, launch=?6, launch_args=?7,
-           exe_names=?8, foreground_only=?9, installed=1,
+           exe_names=?8, foreground_only=?9, installed=1, store_last_played=?11,
            -- Keep the first figure we saw: later Steam totals include time we tracked too.
            prior_minutes = CASE WHEN prior_minutes = 0 AND NOT EXISTS
              (SELECT 1 FROM sessions WHERE game_id = ?1) THEN ?10 ELSE prior_minutes END",
         params![
             g.id, g.name, g.store, g.detect.kind(), g.detect.path().to_string_lossy(),
-            g.launch, g.launch_args, g.exe_names.join("|"), g.foreground_only, g.prior_minutes
+            g.launch, g.launch_args, g.exe_names.join("|"), g.foreground_only, g.prior_minutes,
+            g.store_last_played
         ],
     )?;
     Ok(())

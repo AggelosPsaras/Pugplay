@@ -1,6 +1,9 @@
 pub mod db;
+pub mod launchers;
 pub mod matcher;
 pub mod model;
+#[cfg(windows)]
+pub mod runner;
 pub mod scan;
 pub mod tracker;
 pub mod vdf;

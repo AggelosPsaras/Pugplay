@@ -20,18 +20,14 @@ fn main() {
 mod app {
     use pugplay::{
         db::{local_day, Db},
+        launchers::{self, Opened},
         matcher,
         model::{Detect, Game},
-        scan,
-        tracker::{Event, Snapshot, Tracker},
-        win,
+        runner::{self, Note},
+        scan, win,
     };
-    use std::collections::{HashMap, HashSet};
-    use std::time::Duration;
 
     type Res<T> = Result<T, Box<dyn std::error::Error>>;
-    const TICK: Duration = Duration::from_secs(5);
-    const RESCAN_TICKS: u32 = 60; // every 5 minutes
 
     const HELP: &str = "\
 PugPlay - every launcher, one playtime tracker
@@ -77,13 +73,21 @@ PugPlay - every launcher, one playtime tracker
             ["unignore", rest @ ..] if !rest.is_empty() => ignore(&db, &rest.join(" "), false),
             ["play", rest @ ..] if !rest.is_empty() => play(&mut db, &rest.join(" ")),
             ["autostart", "on"] => {
-                win::autostart(true)?;
-                println!("PugPlay will track in the background from your next sign-in.");
-                println!("Run 'autostart on' again if you move pugplay.exe.");
+                // Prefer the desktop app, which tracks from the tray.
+                let me = std::env::current_exe()?;
+                let app = me.with_file_name(win::APP_EXE);
+                if app.is_file() {
+                    win::autostart_on(&app, "--tray")?;
+                    println!("PugPlay will start in the tray from your next sign-in.");
+                } else {
+                    win::autostart_on(&me, "track --hidden")?;
+                    println!("PugPlay will track in the background from your next sign-in.");
+                }
+                println!("Run 'autostart on' again if you move PugPlay.");
                 Ok(())
             }
             ["autostart", "off"] => {
-                win::autostart(false)?;
+                win::autostart_off()?;
                 println!("Autostart is off.");
                 Ok(())
             }
@@ -129,14 +133,13 @@ PugPlay - every launcher, one playtime tracker
         };
         match hits.as_slice() {
             [] => Err(format!("no game matches '{query}'").into()),
-            [g] => match &g.launch {
-                Some(t) if win::open(t, &g.launch_args) => {
-                    println!("Starting {}", g.name);
-                    Ok(())
+            [g] => {
+                match launchers::play(g)? {
+                    Opened::Game => println!("Starting {}", g.name),
+                    Opened::Launcher(l) => println!("Opened {l}. Start {} from there.", g.name),
                 }
-                Some(_) => Err(format!("Windows couldn't start {}", g.name).into()),
-                None => Err(format!("{} has to be started from {} for now", g.name, g.store).into()),
-            },
+                Ok(())
+            }
             many => {
                 println!("Several games match:");
                 many.iter().for_each(|g| println!("  {} ({})", g.name, g.store));
@@ -154,53 +157,19 @@ PugPlay - every launcher, one playtime tracker
         } else {
             println!("\nTracking. Keep this window open while you play; Ctrl+C stops it.");
         }
-        let mut idle = win::Idle::default();
-        let mut tracker = Tracker::default();
-        let mut games = vec![];
-        let mut names: HashMap<String, String> = HashMap::new();
-        let mut n = 0u32;
-        loop {
-            if n % RESCAN_TICKS == 0 {
-                // If the database is busy, carry on with the list we have.
-                if let Ok(g) = db.save_scan(&scan::scan_all()).and_then(|_| db.games()) {
-                    games = g;
-                }
-                names.extend(games.iter().map(|g| (g.id.clone(), g.name.clone())));
-                tracker.set_foreground_only(
-                    games.iter().filter(|g| g.foreground_only).map(|g| g.id.clone()).collect(),
-                );
+        // Kept open: the loop ends when the sender goes away.
+        let (_keep, cmds) = std::sync::mpsc::channel();
+        runner::run(db, &cmds, |n| {
+            if hidden {
+                return;
             }
-            n = n.wrapping_add(1);
-
-            let front = win::foreground_pid();
-            let (mut running, mut foreground) = (HashSet::new(), None);
-            for p in win::processes() {
-                if let Some(g) = matcher::find(&p, &games) {
-                    if p.pid == front {
-                        foreground = Some(g.id.clone());
-                    }
-                    running.insert(g.id.clone());
-                }
+            match n {
+                Note::Started { name, .. } => println!("  started  {name}"),
+                Note::Stopped { name, .. } => println!("  stopped  {name}"),
+                Note::SaveFailed(e) => eprintln!("  could not save: {e}"),
             }
-            let now = chrono::Utc::now().timestamp();
-            let events = tracker.tick(&Snapshot { now, running, foreground, idle_secs: idle.secs() });
-            if !hidden {
-                for e in &events {
-                    match e {
-                        Event::Start { game, .. } => println!("  started  {}", names[game]),
-                        Event::End { game, .. } => println!("  stopped  {}", names[game]),
-                        _ => {}
-                    }
-                }
-            }
-            // The database can be briefly locked; missing one update isn't worth stopping for.
-            if let Err(e) = db.apply(&events) {
-                if !hidden {
-                    eprintln!("  could not save: {e}");
-                }
-            }
-            std::thread::sleep(TICK);
-        }
+        });
+        Ok(())
     }
 
     fn dur(secs: i64) -> String {

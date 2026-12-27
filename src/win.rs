@@ -119,7 +119,12 @@ impl Idle {
 pub fn single_instance() -> bool {
     unsafe {
         let h = CreateMutexW(null(), 0, wide("Local\\PugPlayTracker").as_ptr());
-        !h.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
+        let taken = GetLastError() == ERROR_ALREADY_EXISTS;
+        if taken && !h.is_null() {
+            // Holding on to it would keep the lock alive after its owner quits.
+            CloseHandle(h);
+        }
+        !h.is_null() && !taken
     }
 }
 
@@ -129,19 +134,34 @@ pub fn hide_console() {
 
 pub fn open(target: &str, args: &str) -> bool {
     let (op, t, a) = (wide("open"), wide(target), wide(args));
-    unsafe { ShellExecuteW(null_mut(), op.as_ptr(), t.as_ptr(), a.as_ptr(), null(), SW_SHOWNORMAL) as isize > 32 }
+    // Many games only find their files when started from their own folder.
+    let p = std::path::Path::new(target);
+    let dir = p.parent().filter(|_| p.is_file()).map(|d| wide(&d.to_string_lossy()));
+    let d = dir.as_ref().map_or(null(), |d| d.as_ptr());
+    unsafe { ShellExecuteW(null_mut(), op.as_ptr(), t.as_ptr(), a.as_ptr(), d, SW_SHOWNORMAL) as isize > 32 }
 }
 
-pub fn autostart(on: bool) -> std::io::Result<()> {
+/// The desktop app's file name, next to the command-line version.
+pub const APP_EXE: &str = "pugplay-app.exe";
+const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/// The command Windows runs at sign-in, if autostart is on.
+pub fn autostart_command() -> Option<String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    let (k, _) = RegKey::predef(HKEY_CURRENT_USER)
-        .create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run")?;
-    if on {
-        k.set_value("PugPlay", &format!("\"{}\" track --hidden", std::env::current_exe()?.display()))
-    } else {
-        match k.delete_value("PugPlay") {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN).ok()?.get_value("PugPlay").ok()
+}
+
+pub fn autostart_on(exe: &std::path::Path, args: &str) -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
+    k.set_value("PugPlay", &format!("\"{}\" {args}", exe.display()))
+}
+
+pub fn autostart_off() -> std::io::Result<()> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
+    match k.delete_value("PugPlay") {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
