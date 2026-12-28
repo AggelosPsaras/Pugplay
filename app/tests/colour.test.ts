@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { duration } from "../src/time.ts";
 import { contrast, darkLogo, luminance, mainColour, tint, type Rgb } from "../src/colour.ts";
+
+const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+const hex = (name: string) => {
+  const n = parseInt(css.match(new RegExp(`--${name}: #([0-9a-f]{6});`))![1], 16);
+  return [n >> 16, (n >> 8) & 255, n & 255] as Rgb;
+};
+const [GOLD, RED] = [hex("gold"), hex("red")];
 
 const fill = (...parts: [Rgb, number, number?][]) =>
   parts.flatMap(([c, n, a = 255]) => Array.from({ length: n }, () => [...c, a]).flat());
@@ -13,9 +21,18 @@ test("text reads well on every colour", () => {
   for (const r of steps) for (const g of steps) for (const b of steps) {
     const t = tint([r, g, b]);
     assert.ok(t.every((v) => v >= 0 && v <= 255));
-    for (const text of [[241, 235, 228], [170, 160, 150], [224, 176, 122]] as Rgb[]) worst = Math.min(worst, contrast(text, t));
+    for (const text of [[241, 235, 228], [170, 160, 150], GOLD] as Rgb[]) worst = Math.min(worst, contrast(text, t));
+    // Small details aren't read, so they need less.
+    assert.ok(contrast(RED, t) >= 3);
   }
   assert.ok(worst >= 4.5, `lowest contrast ${worst.toFixed(2)}`);
+});
+
+test("text reads well on gold", () => {
+  const dark = hex("on-gold");
+  for (const button of [GOLD, hex("gold-light")]) assert.ok(contrast(dark, button) >= 7);
+  assert.ok(contrast(hex("bg"), GOLD) >= 7);
+  for (const behind of ["bg", "raised"]) assert.ok(contrast(GOLD, hex(behind)) >= 7);
 });
 
 test("the main colour is the vivid one, not the most common grey", () => {

@@ -8,13 +8,13 @@ import { coverSize } from "./cover";
 import { GamePage } from "./GamePage";
 import { Hero } from "./Hero";
 import { Plus, Search, Sliders } from "./Icons";
-import { Logo } from "./Logo";
+import { Loading } from "./Loading";
 import { byRecent, live, playLabel, shelf, type State } from "./now";
 import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
 import { STAY } from "./rotate";
 import { calm, shown as shownWindow, whenVisible } from "./visible";
-import pug from "./pug.svg";
+import pug from "../../logo/pugplay-pug-small.svg";
 
 type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
@@ -32,6 +32,7 @@ const ORDER: Record<Exclude<Sort, "recent">, (a: Game, b: Game) => number> = {
 
 export default function App() {
   const [games, setGames] = useState<Game[] | null>(null);
+  const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [query, setQuery] = useState("");
   const [store, setStore] = useState("");
@@ -72,7 +73,8 @@ export default function App() {
         stop = whenVisible(load);
       }, 250);
     };
-    load();
+    // Also if it failed, so the message can be seen.
+    load().then(() => setReady(true));
     api.status().then(setStatus, fail);
     const off = listen<Status>("status", (e) => {
       setStatus(e.payload);
@@ -257,8 +259,9 @@ export default function App() {
 
   return (
     <>
+      <Loading ready={ready} />
       <header className="top">
-        <div className="brand"><Logo awake={playing.length > 0} /><span>PugPlay</span></div>
+        <div className="brand"><img src={pug} alt="" draggable={false} /><span>PugPlay</span></div>
         <nav>
           {(["library", "storage"] as const).map((p) => (
             <button
@@ -383,10 +386,10 @@ export default function App() {
           actions={actionsFor(opened)}
           onPlay={() => play(opened)}
           onClose={closePage}
+          onError={fail}
         />
       )}
 
-          onError={fail}
       {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={[
         // Already open, so there is nothing to start.
         ...(stateOf(menu.game) ? [] : [{ label: playLabel(menu.game, undefined), run: () => play(menu.game) }]),

@@ -1,3 +1,5 @@
+<img src="logo/pugplay-pug.svg" alt="" width="128">
+
 # PugPlay
 
 PugPlay is a game launcher and playtime tracker for Windows. It finds the games installed by your different launchers, shows them in one library, and records how long you play each one.
@@ -16,9 +18,9 @@ It has a desktop app and a command-line version that share the same data.
 
 - One library for games from Steam, Epic Games, Ubisoft Connect, Riot Games, HoYoPlay, Minecraft and Roblox
 - Automatic playtime tracking, including from the system tray
+- Playtime for each Roblox game, on Roblox's page
 - Separate totals for time actually played and time the game was open
 - A banner with the running game and a session timer, or your recent games
-- Playtime for each Roblox game, on Roblox's page
 - Favorites, search, sorting and adjustable cover size
 - Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
 - A Storage page with the space each game uses and the free space on each drive
@@ -121,9 +123,9 @@ Some games have their own rules:
 
 - **League of Legends** counts only during a match, not while the client is open. Each match is its own session. Reconnecting within two minutes continues the same session, without counting the time away.
 - **Minecraft** counts only while the game itself is running, not its launcher.
+- **Roblox** counts only while its window is in use, not while it waits in the tray. It is one game in the library, and its page lists the time in each Roblox game. Time in the Roblox menu counts only toward the total, as does time from before PugPlay counted games separately. Deleting a game from the list removes its hours, name and icon, but doesn't change the total. If you play it again, it starts from zero.
 
 ## Privacy
-- **Roblox** counts only while its window is in use, not while it waits in the tray. It is one game in the library, and its page lists the time in each Roblox game. Time in the Roblox menu counts only toward the total, as does time from before PugPlay counted games separately. Deleting a game from the list removes its hours, name and icon, but doesn't change the total. If you play it again, it starts from zero.
 
 - PugPlay has no account, analytics or telemetry. Your library and playtime stay on your PC, in `%LOCALAPPDATA%\PugPlay`.
 - It does not read or change game memory, inject code, draw over games or simulate input.
@@ -143,6 +145,7 @@ Some games have their own rules:
 | `src` | Core library and command-line version, in Rust |
 | `app/src-tauri` | Desktop app: window, tray and commands, using Tauri |
 | `app/src` | Interface, in React and TypeScript |
+| `logo` | The logo in each size, and the Windows icon |
 | `tests`, `app/tests` | Tests |
 
 ## License
