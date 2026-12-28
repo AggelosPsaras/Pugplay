@@ -61,7 +61,14 @@ fn quit(app: &AppHandle) {
     });
 }
 
+/// Asks the copy that's already running to quit, as from the tray.
+const QUIT: &str = "--quit";
+
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    // Getting here means no other copy is running.
+    if std::env::args().any(|a| a == QUIT) {
+        std::process::exit(0);
+    }
     let dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("PugPlay");
     let covers = dir.join("covers");
     std::fs::create_dir_all(&covers)?;
@@ -111,7 +118,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     tauri::Builder::default()
         // Opening PugPlay again brings up the copy that's already running.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| if args.iter().any(|a| a == QUIT) { quit(app) } else { show(app) }))
         .plugin(tauri_plugin_dialog::init())
         .setup(setup)
         .invoke_handler(tauri::generate_handler![

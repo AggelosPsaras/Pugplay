@@ -64,6 +64,16 @@ npx tauri build --no-bundle
 
 Both programs are created in `target\release`: `pugplay-app.exe` is the desktop app and `pugplay.exe` is the command-line version. Keep them in the same folder.
 
+### Update
+
+After changing the code, run this in the project root:
+
+```powershell
+.\update.ps1
+```
+
+It closes PugPlay, which saves the current session, builds both programs and starts PugPlay again. If the build fails, it shows the error and starts the old version. It does nothing while a game is running.
+
 ### Development
 
 | Task | Command | Folder |
@@ -76,7 +86,7 @@ Both programs are created in `target\release`: `pugplay-app.exe` is the desktop 
 
 ### Desktop app
 
-Open `pugplay-app.exe`. Click a game to open its page, or right-click it for more options, such as adding it to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu.
+Open `pugplay-app.exe`. Click a game to open its page, or right-click it for more options, such as adding it to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu or run `pugplay-app.exe --quit`.
 
 To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings. PugPlay never replaces a cover you chose yourself.
 
@@ -87,6 +97,7 @@ To download missing cover art, create a free [SteamGridDB](https://www.steamgrid
 | `pugplay` | List your games, then start tracking |
 | `pugplay scan` | List detected games |
 | `pugplay track` | Track playtime |
+| `pugplay running` | Show which games are running |
 | `pugplay stats [days\|all]` | Show playtime, for the last 7 days by default |
 | `pugplay play <name>` | Start a game |
 | `pugplay add <name> <exe>` | Add a game the scan missed |

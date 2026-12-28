@@ -39,6 +39,7 @@ PugPlay - every launcher, one playtime tracker
   pugplay track [--hidden]   Track playtime (hidden: no window)
   pugplay stats [days]       Playtime for the last N days (default 7, or 'all')
   pugplay play <name>        Start a game
+  pugplay running            Show which games are running
   pugplay add <name> <exe>   Add a game the scan missed
   pugplay ignore <name>      Leave something out ('unignore' to undo)
   pugplay autostart on|off   Track in the background from sign-in";
@@ -57,6 +58,7 @@ PugPlay - every launcher, one playtime tracker
             ["scan"] => list(&mut db),
             ["track"] => track(&mut db, false),
             ["track", "--hidden"] => track(&mut db, true),
+            ["running"] => running(&db),
             ["stats"] => stats(&db, Some(7)),
             ["stats", "all"] => stats(&db, None),
             ["stats", n] => stats(&db, Some(n.parse().map_err(|_| "days must be a number or 'all'")?)),
@@ -112,6 +114,21 @@ PugPlay - every launcher, one playtime tracker
             println!("  {}", g.name);
         }
         println!("\n{} games found", games.len());
+        Ok(())
+    }
+
+    /// update.ps1 reads this, so keep the wording in step with it.
+    fn running(db: &Db) -> Res<()> {
+        let games = db.games()?;
+        let mut on: Vec<&str> =
+            win::processes().iter().filter_map(|p| matcher::find(p, &games)).map(|g| g.name.as_str()).collect();
+        on.sort();
+        on.dedup();
+        if on.is_empty() {
+            println!("No game is running");
+        } else {
+            println!("Running: {}", on.join(", "));
+        }
         Ok(())
     }
 
