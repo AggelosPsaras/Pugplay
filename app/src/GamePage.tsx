@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, bytes, coverUrl, duration, isMinecraft, type Game } from "./api";
+import { ago, bytes, coverUrl, duration, isMinecraft, isRoblox, type Game } from "./api";
 import { Back, Play } from "./Icons";
 import type { MenuItem } from "./Menu";
 import { playLabel, type State } from "./now";
+import { RobloxGames } from "./RobloxGames";
 import { Timer } from "./Timer";
 
 /** One game's page. Nothing starts until Play is pressed. */
-export function GamePage({ game: g, back, state, since, actions, onPlay, onFolder, onClose }: {
+export function GamePage({ game: g, back, state, since, actions, onPlay, onFolder, onClose, onError }: {
   game: Game;
   back: string;
   /** Set when it is open already, so starting it again is blocked. */
@@ -16,6 +17,7 @@ export function GamePage({ game: g, back, state, since, actions, onPlay, onFolde
   onPlay: () => void;
   onFolder: () => void;
   onClose: () => void;
+  onError: (e: unknown) => void;
 }) {
   const page = useRef<HTMLDivElement>(null);
   const [starting, setStarting] = useState(false);
@@ -92,6 +94,7 @@ export function GamePage({ game: g, back, state, since, actions, onPlay, onFolde
           </div>
         </div>
       </div>
+      {isRoblox(g) && <RobloxGames roblox={g} onError={onError} />}
     </div>
   );
 }

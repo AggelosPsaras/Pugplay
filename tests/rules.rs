@@ -513,3 +513,106 @@ fn pokemon_tcg_live_is_found_in_or_beside_its_listed_folder() {
     assert!(scan::pokemon("Something else", &t.0, "1").is_none());
     assert!(scan::pokemon(title, Path::new(""), "1").is_none());
 }
+
+#[test]
+fn roblox_without_a_window_is_not_open() {
+    let t = Tmp::new("tray");
+    t.put("Roblox/Versions/v1/RobloxPlayerBeta.exe", "");
+    let mut games = scan::roblox(&t.0);
+    let path = t.0.join("Roblox/Versions/v1/RobloxPlayerBeta.exe").to_string_lossy().into_owned();
+    // No program has this number, so it has no window either.
+    let p = Proc { pid: u32::MAX, name: "RobloxPlayerBeta.exe".into(), path: Some(path), minecraft: false };
+    assert!(find(&p, &games).is_some());
+    assert!(pugplay::runner::open_game(&p, &games).is_none());
+    // Other games count from the moment they start, window or not.
+    games[0].foreground_only = false;
+    assert!(pugplay::runner::open_game(&p, &games).is_some());
+}
+
+/// Plays Roblox every 5 seconds. `inside` gives the game joined at each moment.
+fn roblox(tr: &mut Tracker, from: i64, to: i64, inside: impl Fn(i64) -> Option<u64>, idle: impl Fn(i64) -> i64) -> Vec<Event> {
+    (from..=to).step_by(5).flat_map(|now| {
+        tr.set_part(inside(now).map(|u| ("g".into(), u)));
+        sim(tr, now, now, true, true, &idle)
+    }).collect()
+}
+fn part(ev: &[Event], id: u64) -> i64 {
+    ev.iter().map(|e| match e { Event::Part { part, active, .. } if *part == id => *active, _ => 0 }).sum()
+}
+
+#[test]
+fn time_is_split_between_roblox_games_and_the_menu_is_only_in_the_total() {
+    let mut t = Tracker::default();
+    t.set_foreground_only(["g".to_string()].into());
+    // Menu, game 7, menu, game 8, then game 7 again.
+    let inside = |n| match n { 101..=700 => Some(7), 901..=1200 => Some(8), 1201..=1500 => Some(7), _ => None };
+    let mut ev = roblox(&mut t, 0, 1600, inside, |_| 0);
+    assert_eq!((sums(&ev).1, part(&ev, 7), part(&ev, 8)), (1600, 900, 300));
+    // Another window in front: nothing more counts, even though the game is still joined.
+    t.set_part(Some(("g".into(), 7)));
+    ev.extend(sim(&mut t, 1605, 3000, true, false, |_| 0));
+    assert_eq!((sums(&ev).1, part(&ev, 7)), (1600, 900));
+}
+
+#[test]
+fn a_roblox_game_never_counts_more_than_roblox() {
+    // Nine quiet minutes in game 7 count for it, though the next input comes in game 8.
+    let quiet = |n: i64| if (100..640).contains(&n) { n - 100 } else { 0 };
+    let mut t = Tracker::default();
+    let ev = roblox(&mut t, 0, 700, |n| Some(if n <= 600 { 7 } else { 8 }), quiet);
+    assert_eq!((sums(&ev).1, part(&ev, 7), part(&ev, 8)), (700, 600, 100));
+    let last = ev.iter().filter_map(|e| match e { Event::Part { part: 7, at, .. } => Some(*at), _ => None }).max();
+    assert_eq!(last, Some(600));
+    // Thrown out while away: neither counts the time away.
+    let mut t = Tracker::default();
+    let ev = roblox(&mut t, 0, 5000, |n| (n <= 600).then_some(7), |n| (n - 100).max(0));
+    assert!(sums(&ev).1 <= 110 && part(&ev, 7) <= sums(&ev).1);
+    // Quitting saves what was still waiting for input.
+    let mut t = Tracker::default();
+    let mut ev = roblox(&mut t, 0, 400, |_| Some(7), |n| (n - 100).max(0));
+    t.close_all(&mut ev);
+    assert_eq!((sums(&ev).1, part(&ev, 7)), (400, 400));
+}
+
+#[test]
+fn roblox_games_are_saved_listed_and_deleted() {
+    use pugplay::roblox::{Info, ID};
+    let tmp = Tmp::new("roblox-time");
+    tmp.put("Roblox/Versions/v1/RobloxPlayerBeta.exe", "");
+    let mut db = Db::memory().unwrap();
+    let games = scan::roblox(&tmp.0);
+    assert_eq!(games[0].id, ID);
+    db.save_scan(&games).unwrap();
+    let play = |at: i64, secs: i64, part: u64| vec![
+        Event::Start { game: ID.into(), at },
+        Event::Progress { game: ID.into(), at: at + secs, open: secs, active: secs },
+        Event::Part { game: ID.into(), part, at: at + secs, active: secs },
+        Event::End { game: ID.into(), at: at + secs },
+    ];
+    let t0 = 1_800_000_000;
+    db.apply(&play(t0, 1000, 7)).unwrap();
+    db.apply(&play(t0 + 5000, 2000, 8)).unwrap();
+    db.apply(&play(t0 + 90000, 500, 7)).unwrap();
+    db.apply(&play(t0 + 200000, 30, 7)).unwrap(); // too short: goes with its session
+    db.save_roblox_game(7, &Info { name: "Seven".into(), icon: None }, t0).unwrap();
+    db.save_roblox_game(9, &Info { name: "Only seen by Discord".into(), icon: None }, t0).unwrap();
+    let list = |db: &Db| db.roblox_played().unwrap().into_iter().map(|g| (g.universe, g.name, g.active, g.last_played)).collect::<Vec<_>>();
+    let seven = (7, Some("Seven".to_string()), 1500, t0 + 90500);
+    assert_eq!(list(&db), [(8, None, 2000, t0 + 7000), seven.clone()]);
+    db.delete_roblox_game(8).unwrap();
+    assert_eq!(list(&db), [seven]);
+    db.delete_roblox_game(7).unwrap();
+    assert!(list(&db).is_empty() && db.roblox_game(7).is_none());
+    // Roblox itself keeps its total, and stays one game.
+    let all = db.library().unwrap();
+    assert_eq!((all.len(), all[0].active), (1, 3500));
+    // A minute with Roblox open but only 25 seconds of play still shows up.
+    let mut short = play(t0 + 250000, 70, 10);
+    short[2] = Event::Part { game: ID.into(), part: 10, at: t0 + 250070, active: 25 };
+    db.apply(&short).unwrap();
+    assert_eq!(list(&db), [(10, None, 25, t0 + 250070)]);
+    db.delete_roblox_game(10).unwrap();
+    // Played again, it starts from zero.
+    db.apply(&play(t0 + 300000, 100, 7)).unwrap();
+    assert_eq!(list(&db), [(7, None, 100, t0 + 300100)]);
+}

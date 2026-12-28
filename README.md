@@ -18,6 +18,7 @@ It has a desktop app and a command-line version that share the same data.
 - Automatic playtime tracking, including from the system tray
 - Separate totals for time actually played and time the game was open
 - A banner with the running game and a session timer, or your recent games
+- Playtime for each Roblox game, on Roblox's page
 - Favorites, search, sorting and adjustable cover size
 - Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
 - A Storage page with the space each game uses and the free space on each drive
@@ -122,13 +123,18 @@ Some games have their own rules:
 - **Minecraft** counts only while the game itself is running, not its launcher.
 
 ## Privacy
+- **Roblox** counts only while its window is in use, not while it waits in the tray. It is one game in the library, and its page lists the time in each Roblox game. Time in the Roblox menu counts only toward the total, as does time from before PugPlay counted games separately. Deleting a game from the list removes its hours, name and icon, but doesn't change the total. If you play it again, it starts from zero.
 
 - PugPlay has no account, analytics or telemetry. Your library and playtime stay on your PC, in `%LOCALAPPDATA%\PugPlay`.
 - It does not read or change game memory, inject code, draw over games or simulate input.
 - To recognise games, it reads the names and paths of running programs. For Java programs, it also checks whether the command line belongs to Minecraft. That line can contain a login token, so it is never saved or logged.
 - To detect whether you are playing, it checks how long ago the last input was, not what you typed.
 - Measuring disk space only lists files and their sizes. It never changes or deletes game files.
-- PugPlay itself goes online only for cover art, and only if you add a SteamGridDB key. It then sends SteamGridDB your key and the name or Steam app ID of the games it looks up. The key is stored in Windows Credential Manager.
+- While Roblox is open, PugPlay reads new lines of Roblox's own log to see which game you join or leave. It saves the game's public ID, name and icon, how long you played it and when you last did. Server IDs, IP addresses, private server details and the log itself are never shown, saved or sent. If you ignore Roblox and leave the Discord setting off, its log is not read.
+- PugPlay itself goes online only for these things:
+  - **Cover art**, if you add a SteamGridDB key. It then sends SteamGridDB your key and the name or Steam app ID of the games it looks up. The key is stored in Windows Credential Manager.
+  - **Names and icons of Roblox games** you play. Roblox is sent the game's public ID, without your account or any cookie, and the icon is downloaded from Roblox's image server. This happens about once a week per game, or sooner if something was missing, and is the only time PugPlay goes online by itself while a game is running.
+  - **Show my Roblox game on Discord**, which is off unless you turn it on in Settings. Discord, through its app on your PC, is sent the game's name, the address of its icon, the text "Roblox via PugPlay" and the time you joined. Who can see that depends on your Discord settings. There is no Join button.
 
 ## Project structure
 

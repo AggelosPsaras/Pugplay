@@ -92,6 +92,10 @@ impl Tracking {
         Tracking { cmds: Mutex::new(tx), thread: Mutex::new(Some(thread)), status }
     }
 
+    pub fn playing(&self) -> bool {
+        !self.status.lock().unwrap_or_else(|e| e.into_inner()).playing.is_empty()
+    }
+
     fn send(&self, c: Cmd) {
         let _ = self.cmds.lock().unwrap_or_else(|e| e.into_inner()).send(c);
     }

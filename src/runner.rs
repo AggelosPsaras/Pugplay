@@ -2,7 +2,9 @@
 
 use crate::db::Db;
 use crate::tracker::{Event, Snapshot, Tracker};
+use crate::model::Game;
 use crate::schedule::{Progress, Scanner};
+use crate::roblox::{self, Logs};
 use crate::{matcher, win};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -11,6 +13,8 @@ use std::time::{Duration, Instant};
 pub const TICK: Duration = Duration::from_secs(5);
 /// How often to see whether a scan has finished.
 const PEEK: Duration = Duration::from_millis(200);
+/// How soon to look up a Roblox game's name again after failing.
+const AGAIN: Duration = Duration::from_secs(120);
 
 pub enum Cmd {
     /// The list of games changed: read it again now.
@@ -46,6 +50,12 @@ fn unix() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// The game a program belongs to, if it's really open. Roblox stays in the
+/// tray after its window is closed, which doesn't count.
+pub fn open_game<'a>(p: &matcher::Proc, games: &'a [Game]) -> Option<&'a Game> {
+    matcher::find(p, games).filter(|g| !g.foreground_only || win::has_window(p.pid))
+}
+
 /// Waits for the next check, or less if something happens before it.
 fn wait(db: &Db, scanner: &mut Scanner, cmds: &Receiver<Cmd>) -> Next {
     let until = Instant::now() + TICK;
@@ -75,7 +85,7 @@ pub fn wait_for_turn(db: &mut Db, scanner: &mut Scanner, cmds: &Receiver<Cmd>, m
     while !win::single_instance() {
         scanner.collect(db, unix());
         let games = db.games().unwrap_or_default();
-        let running = win::processes().iter().any(|p| matcher::find(p, &games).is_some());
+        let running = win::processes().iter().any(|p| open_game(p, &games).is_some());
         scanner.step(db, running, unix());
         tell(db, scanner, &mut shown, &mut note);
         if let Next::Stop = wait(db, scanner, cmds) {
@@ -107,6 +117,34 @@ pub fn arrange(order: &mut Vec<String>, running: &HashSet<String>, front: Option
     }
 }
 
+/// Finds out which Roblox game is open, and gets its name once.
+#[derive(Default)]
+struct Roblox {
+    logs: Logs,
+    looked: Option<(u64, Instant)>,
+}
+
+impl Roblox {
+    /// None in Roblox's menu, or if its log doesn't say.
+    fn game(&mut self, db: &Db) -> Option<u64> {
+        let started = win::started(roblox::EXE)?;
+        let universe = self.logs.poll(&roblox::log_dir(), started).ok()??.universe?;
+        let done = self.looked.is_some_and(|(of, at)| {
+            of == universe && (at.elapsed() < AGAIN || db.roblox_game(universe).is_some())
+        });
+        if let Some(file) = db.file().filter(|_| !done) {
+            self.looked = Some((universe, Instant::now()));
+            // On the side: a slow connection must not hold up tracking.
+            std::thread::spawn(move || {
+                if let Ok(db) = Db::open(&file) {
+                    roblox::learn(&db, universe, unix(), &file.with_file_name("covers"));
+                }
+            });
+        }
+        Some(universe)
+    }
+}
+
 /// Tracks until told to stop. Call `win::single_instance` first.
 pub fn run(db: &mut Db, scanner: &mut Scanner, cmds: &Receiver<Cmd>, mut note: impl FnMut(Note)) {
     let mut idle = win::Idle::default();
@@ -117,6 +155,7 @@ pub fn run(db: &mut Db, scanner: &mut Scanner, cmds: &Receiver<Cmd>, mut note: i
     let mut reload = true;
     let mut order: Vec<String> = vec![];
     let mut league = false;
+    let mut in_roblox = Roblox::default();
     loop {
         reload |= scanner.collect(db, unix());
         if reload {
@@ -135,7 +174,7 @@ pub fn run(db: &mut Db, scanner: &mut Scanner, cmds: &Receiver<Cmd>, mut note: i
         let mut open = false;
         for p in win::processes() {
             open |= matcher::league_open(&p, &games);
-            if let Some(g) = matcher::find(&p, &games) {
+            if let Some(g) = open_game(&p, &games) {
                 if p.pid == front {
                     foreground = Some(g.id.clone());
                 }
@@ -149,6 +188,9 @@ pub fn run(db: &mut Db, scanner: &mut Scanner, cmds: &Receiver<Cmd>, mut note: i
         let now = unix();
         scanner.step(db, !running.is_empty(), now);
         tell(db, scanner, &mut shown, &mut note);
+        // Its log is only read while Roblox is open and not ignored.
+        let part = if running.contains(roblox::ID) { in_roblox.game(db) } else { None };
+        tracker.set_part(part.map(|u| (roblox::ID.to_string(), u)));
         let snap = Snapshot { now, running, foreground, idle_secs: idle.secs() };
         let events = tracker.tick(&snap);
         save(db, &events, &names, &mut note);

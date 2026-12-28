@@ -386,6 +386,7 @@ export default function App() {
         />
       )}
 
+          onError={fail}
       {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={[
         // Already open, so there is nothing to start.
         ...(stateOf(menu.game) ? [] : [{ label: playLabel(menu.game, undefined), run: () => play(menu.game) }]),

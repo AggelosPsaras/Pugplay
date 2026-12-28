@@ -7,7 +7,7 @@ use pugplay::covers::{self, CoverProvider, Finder, Shape, SteamGridDb};
 use pugplay::launchers::{self, Opened};
 use pugplay::model::{Detect, Game};
 use pugplay::size::{self, Place, Shown};
-use pugplay::{matcher, minecraft, scan, win};
+use pugplay::{matcher, minecraft, roblox, scan, win};
 use serde::Serialize;
 use std::path::Path;
 use tauri::ipc::Response;
@@ -94,6 +94,43 @@ pub fn library(s: State<Store>) -> Res<Vec<Item>> {
             }
         })
         .collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RobloxGame {
+    id: u64,
+    name: Option<String>,
+    icon: Option<String>,
+    played: i64,
+    last_played: i64,
+}
+
+/// Time in each Roblox game. Roblox's own total also has its menu in it.
+#[tauri::command(async)]
+pub fn roblox_games(s: State<Store>) -> Res<Vec<RobloxGame>> {
+    let all = s.db().roblox_played().map_err(text)?;
+    Ok(all
+        .into_iter()
+        .map(|g| RobloxGame {
+            icon: g
+                .icon
+                .map(|url| roblox::icon_file(&s.covers, g.universe, &url))
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().into_owned()),
+            id: g.universe,
+            name: g.name,
+            played: g.active,
+            last_played: g.last_played,
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
+pub fn delete_roblox_game(s: State<Store>, id: u64) -> Res<()> {
+    s.db().delete_roblox_game(id).map_err(text)?;
+    roblox::remove_icons(&s.covers, id, None);
+    Ok(())
 }
 
 pub fn game(s: &Store, id: &str) -> Res<Game> {
@@ -237,9 +274,13 @@ fn finder<R>(s: &Store, f: impl FnOnce(&Finder) -> R) -> R {
     })
 }
 
-/// Looks for missing covers. When `quiet`, being offline isn't worth reporting.
+/// Looks for missing covers. When `quiet`, nobody asked for it: being offline
+/// isn't worth reporting, and it leaves the network alone while a game runs.
 #[tauri::command(async)]
-pub fn find_covers(app: AppHandle, s: State<Store>, quiet: bool) -> Res<()> {
+pub fn find_covers(app: AppHandle, s: State<Store>, t: State<Tracking>, quiet: bool) -> Res<()> {
+    if quiet && t.playing() {
+        return Ok(());
+    }
     let _turn = match s.finding.try_lock() {
         Ok(t) => t,
         Err(_) if quiet => return Ok(()),

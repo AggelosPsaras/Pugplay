@@ -54,6 +54,41 @@ pub fn processes() -> Vec<Proc> {
     out
 }
 
+/// When a program started, in Unix seconds, if it is running. The first copy counts.
+pub fn started(exe: &str) -> Option<i64> {
+    let start = |pid| unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut t: [FILETIME; 4] = std::mem::zeroed();
+        let [made, a, b, c] = &mut t;
+        let ok = GetProcessTimes(h, made, a, b, c) != 0;
+        CloseHandle(h);
+        // Counted in steps of 100 ns since 1601.
+        let n = (t[0].dwHighDateTime as i64) << 32 | t[0].dwLowDateTime as i64;
+        ok.then_some(n / 10_000_000 - 11_644_473_600)
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let (mut first, mut ok) = (None::<i64>, Process32FirstW(snap, &mut e));
+        while ok != 0 {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            if String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(exe) {
+                first = first.into_iter().chain(start(e.th32ProcessID)).min();
+            }
+            ok = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+        first
+    }
+}
+
 /// Programs started through a short path (C:\Users\LONGNA~1\...) report it
 /// that way, which would never match a game's folder.
 fn long_path(p: String) -> String {
@@ -166,6 +201,19 @@ pub fn autostart_off() -> std::io::Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
+}
+
+/// Whether a program has a window open, even a minimised or covered one.
+pub fn has_window(pid: u32) -> bool {
+    unsafe extern "system" fn look(h: HWND, found: LPARAM) -> BOOL {
+        let (want, mut pid) = (&mut *(found as *mut (u32, bool)), 0);
+        GetWindowThreadProcessId(h, &mut pid);
+        want.1 |= pid == want.0 && IsWindowVisible(h) != 0;
+        !want.1 as BOOL
+    }
+    let mut found = (pid, false);
+    unsafe { EnumWindows(Some(look), &mut found as *mut _ as LPARAM) };
+    found.1
 }
 
 /// Whether any part of a window shows on screen: not minimised, closed or

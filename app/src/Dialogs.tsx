@@ -235,11 +235,13 @@ export function Settings({ scan, names, onNames, cover, onCover, rotate, noMotio
   onError: (e: unknown) => void;
 }) {
   const [auto, setAuto] = useState<boolean | null>(null);
+  const [discord, setDiscord] = useState<boolean | null>(null);
   const [ignored, setIgnored] = useState<Ignored[]>([]);
   const [now, setNow] = useState(Date.now);
   const load = () => api.ignored().then(setIgnored, onError);
   useEffect(() => {
     api.autostart().then(setAuto, onError);
+    api.discordRoblox().then(setDiscord, onError);
     load();
   }, []);
   // Keeps "min ago" right while this stays open.
@@ -303,6 +305,22 @@ export function Settings({ scan, names, onNames, cover, onCover, rotate, noMotio
           {scan?.scanning ? "Scanning" : "Scan now"}
         </button>
       </div>
+      <label className="row">
+        <span>
+          Show my Roblox game on Discord
+          <small>Its name, icon and how long you've been in it</small>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          disabled={discord === null}
+          checked={discord ?? false}
+          onChange={(e) => {
+            const on = e.target.checked;
+            api.setDiscordRoblox(on).then(() => setDiscord(on), onError);
+          }}
+        />
+      </label>
       <h3>Ignored games</h3>
       {ignored.length === 0 && <p className="muted">None. Right-click a game to leave it out.</p>}
       <ul className="ignored">

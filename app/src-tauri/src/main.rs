@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod presence;
 mod sizes;
 mod tracking;
 mod visible;
@@ -56,6 +57,7 @@ fn show(app: &AppHandle) {
 fn quit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
+        app.state::<presence::Presence>().stop();
         app.state::<tracking::Tracking>().stop();
         app.exit(0);
     });
@@ -78,7 +80,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if file.is_file() && !backup.exists() {
         Db::backup(&file, &backup)?;
     }
-    app.manage(Store { db: Mutex::new(Db::open(&file)?), covers, finding: Mutex::new(()) });
+    let db = Db::open(&file)?;
+    app.manage(presence::Presence::start(file.clone(), presence::is_on(&db)));
+    app.manage(Store { db: Mutex::new(db), covers, finding: Mutex::new(()) });
     visible::start(app.handle().clone());
     app.manage(sizes::Sizes::start(app.handle().clone(), file.clone()));
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
@@ -124,6 +128,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::library,
             commands::play,
+            commands::roblox_games,
+            commands::delete_roblox_game,
             commands::minecraft_launchers,
             commands::set_minecraft_launcher,
             commands::add_game,
@@ -143,6 +149,8 @@ fn main() {
             commands::open_key_page,
             commands::autostart,
             commands::set_autostart,
+            presence::discord_roblox,
+            presence::set_discord_roblox,
             sizes::refresh_size,
             sizes::choose_folder,
             sizes::storage,

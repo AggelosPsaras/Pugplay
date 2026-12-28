@@ -23,6 +23,18 @@ pub struct GameStat {
     pub prior_minutes: i64,
 }
 
+/// Time spent in one Roblox game.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RobloxPlayed {
+    pub universe: u64,
+    /// None until it could be looked up.
+    pub name: Option<String>,
+    /// The icon's address.
+    pub icon: Option<String>,
+    pub active: i64,
+    pub last_played: i64,
+}
+
 /// One game as shown in the library.
 pub struct Entry {
     pub game: Game,
@@ -189,6 +201,46 @@ impl Db {
         Ok(())
     }
 
+    /// A Roblox game's name and icon, and when they were looked up.
+    pub fn roblox_game(&self, universe: u64) -> Option<(crate::roblox::Info, i64)> {
+        let mut q = self.0.prepare("SELECT name, icon, at FROM roblox_games WHERE universe = ?1").ok()?;
+        q.query_row([universe as i64], |r| Ok((crate::roblox::Info { name: r.get(0)?, icon: r.get(1)? }, r.get(2)?))).ok()
+    }
+
+    pub fn save_roblox_game(&self, universe: u64, i: &crate::roblox::Info, at: i64) -> Result<()> {
+        self.0.execute("INSERT OR REPLACE INTO roblox_games VALUES(?1, ?2, ?3, ?4)", params![universe as i64, i.name, i.icon, at])?;
+        Ok(())
+    }
+
+    /// Every Roblox game played, the most played first.
+    pub fn roblox_played(&self) -> Result<Vec<RobloxPlayed>> {
+        let mut q = self.0.prepare(
+            "SELECT t.universe, g.name, g.icon, SUM(t.active_secs), MAX(t.last_played)
+             FROM roblox_time t LEFT JOIN roblox_games g ON g.universe = t.universe
+             GROUP BY t.universe ORDER BY 4 DESC, 5 DESC",
+        )?;
+        let r = q.query_map([], |r| {
+            Ok(RobloxPlayed {
+                universe: r.get::<_, i64>(0)? as u64, name: r.get(1)?, icon: r.get(2)?,
+                active: r.get(3)?, last_played: r.get(4)?,
+            })
+        })?;
+        r.collect()
+    }
+
+    /// Forgets one Roblox game. Its time stays in Roblox's total.
+    pub fn delete_roblox_game(&mut self, universe: u64) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM roblox_time WHERE universe = ?1", [universe as i64])?;
+        tx.execute("DELETE FROM roblox_games WHERE universe = ?1", [universe as i64])?;
+        tx.commit()
+    }
+
+    /// The database's own file, unless it is only in memory.
+    pub fn file(&self) -> Option<PathBuf> {
+        self.0.path().filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
     /// When a scan for installed games last finished.
     pub fn last_scan(&self) -> Option<i64> {
         self.setting("last_scan").ok()??.parse().ok()
@@ -233,6 +285,14 @@ impl Db {
                PRIMARY KEY(session_id, day));
              CREATE TABLE IF NOT EXISTS covers(
                game_id TEXT PRIMARY KEY REFERENCES games(id), file TEXT NOT NULL, custom INTEGER NOT NULL);
+             -- Public names and icons of Roblox games, so each is rarely looked up twice.
+             CREATE TABLE IF NOT EXISTS roblox_games(
+               universe INTEGER PRIMARY KEY, name TEXT NOT NULL, icon TEXT, at INTEGER NOT NULL);
+             -- How much of a Roblox session was spent in each game.
+             CREATE TABLE IF NOT EXISTS roblox_time(
+               session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+               universe INTEGER NOT NULL, active_secs INTEGER NOT NULL, last_played INTEGER NOT NULL,
+               PRIMARY KEY(session_id, universe));
              CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS sizes(
                game_id TEXT PRIMARY KEY REFERENCES games(id), bytes INTEGER, version TEXT NOT NULL, at INTEGER NOT NULL);
@@ -447,6 +507,14 @@ impl Db {
                         "INSERT INTO session_days VALUES(?1, ?2, ?3, ?4)
                          ON CONFLICT DO UPDATE SET open_secs = open_secs + ?3, active_secs = active_secs + ?4",
                         params![id, local_day(*at), open, active],
+                    )?;
+                }
+                Event::Part { game, part, at, active } => {
+                    let Some((id, _, _)) = self.latest(game)? else { continue };
+                    self.0.execute(
+                        "INSERT INTO roblox_time VALUES(?1, ?2, ?3, ?4)
+                         ON CONFLICT DO UPDATE SET active_secs = active_secs + ?3, last_played = MAX(last_played, ?4)",
+                        params![id, *part as i64, active, at],
                     )?;
                 }
                 Event::End { game, .. } => {

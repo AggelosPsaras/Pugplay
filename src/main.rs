@@ -121,7 +121,7 @@ PugPlay - every launcher, one playtime tracker
     fn running(db: &Db) -> Res<()> {
         let games = db.games()?;
         let mut on: Vec<&str> =
-            win::processes().iter().filter_map(|p| matcher::find(p, &games)).map(|g| g.name.as_str()).collect();
+            win::processes().iter().filter_map(|p| runner::open_game(p, &games)).map(|g| g.name.as_str()).collect();
         on.sort();
         on.dedup();
         if on.is_empty() {

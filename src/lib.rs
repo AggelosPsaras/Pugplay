@@ -1,9 +1,12 @@
 pub mod covers;
 pub mod db;
+#[cfg(windows)]
+pub mod discord;
 pub mod launchers;
 pub mod matcher;
 pub mod minecraft;
 pub mod model;
+pub mod roblox;
 #[cfg(windows)]
 pub mod runner;
 pub mod scan;

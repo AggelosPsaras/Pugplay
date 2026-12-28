@@ -21,6 +21,11 @@ export type Game = {
 
 export const isMinecraft = (g: Game) => g.id === "minecraft:game";
 
+export const isRoblox = (g: Game) => g.id === "roblox:player";
+
+/** One game inside Roblox. `name` is null until it could be looked up. */
+export type RobloxGame = { id: number; name: string | null; icon: string | null; played: number; lastPlayed: number };
+
 export type Drive = { name: string; label: string; total: number; free: number };
 
 /** `since` is when the session timer counts from, in Unix seconds. */
@@ -33,6 +38,8 @@ export type Ignored = [id: string, name: string, store: string];
 
 export const api = {
   library: () => invoke<Game[]>("library"),
+  robloxGames: () => invoke<RobloxGame[]>("roblox_games"),
+  deleteRobloxGame: (id: number) => invoke<void>("delete_roblox_game", { id }),
   rescan: () => invoke<void>("rescan"),
   play: (id: string) => invoke<{ launcher: string | null; choose: boolean }>("play", { id }),
   minecraftLaunchers: () => invoke<[installed: [key: string, name: string][], current: string | null]>("minecraft_launchers"),
@@ -57,6 +64,8 @@ export const api = {
   openKeyPage: () => invoke<void>("open_key_page"),
   autostart: () => invoke<boolean>("autostart"),
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
+  discordRoblox: () => invoke<boolean>("discord_roblox"),
+  setDiscordRoblox: (on: boolean) => invoke<void>("set_discord_roblox", { on }),
   visible: () => invoke<boolean>("visible"),
   status: () => invoke<Status>("status"),
 };

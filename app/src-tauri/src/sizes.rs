@@ -6,7 +6,7 @@ use crate::Store;
 use pugplay::db::Db;
 use pugplay::model::{Detect, Game};
 use pugplay::size::{self, Count, Place, Places, Shown};
-use pugplay::{matcher, minecraft, scan, win};
+use pugplay::{minecraft, runner, scan, win};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -61,7 +61,7 @@ pub fn places(db: &Db) -> Places {
 }
 
 fn game_running(games: &[Game]) -> bool {
-    win::processes().iter().any(|p| matcher::find(p, games).is_some())
+    win::processes().iter().any(|p| runner::open_game(p, games).is_some())
 }
 
 /// False if there is more to count but a game is running.
