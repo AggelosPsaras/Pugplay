@@ -40,7 +40,7 @@ PugPlay looks for installed games when it starts, when you open its window and a
 
 ## Installation
 
-PugPlay is developed and tested on Windows 11, 64-bit. It is still being tested on other PCs.
+PugPlay is developed and tested on Windows 11, 64-bit. It was tested on a second Windows PC as well.
 
 1. Download `PugPlay_0.1.0_x64-setup.exe` from the [releases page](https://github.com/AggelosPsaras/Pugplay/releases), under Assets, and open it. It isn't signed, so Windows may say that it protected your PC. If you trust it, choose **More info**, then **Run anyway**.
 2. Follow the steps. PugPlay is installed for you only, in `%LOCALAPPDATA%\Programs\PugPlay`, and needs no administrator rights. If WebView2, which is part of Windows 11, is missing, it is downloaded from Microsoft.
