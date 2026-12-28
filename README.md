@@ -12,7 +12,7 @@ It has a desktop app and a command-line version that share the same data.
 
 | Game page | Storage |
 | --- | --- |
-| ![A game's page with its playtime and size](docs/game.png) | ![The Storage page with the biggest games](docs/storage.png) |
+| ![A game's page with its playtime and size](docs/game.png) | ![The Storage page with the games on one drive](docs/storage.png) |
 
 ## Features
 
@@ -42,14 +42,14 @@ PugPlay looks for installed games when it starts, when you open its window and a
 
 ## Installation
 
-PugPlay is developed and tested on Windows 11, 64-bit. There is no download yet: for now, build the installer yourself as described under [Build](#build). Once you have it:
+PugPlay is developed and tested on Windows 11, 64-bit. It is still being tested on other PCs.
 
-1. Open `PugPlay_0.1.0_x64-setup.exe`. It isn't signed, so Windows may say that it protected your PC. If you trust where the file came from, choose **More info**, then **Run anyway**.
+1. Download `PugPlay_0.1.0_x64-setup.exe` from the [releases page](https://github.com/AggelosPsaras/Pugplay/releases), under Assets, and open it. It isn't signed, so Windows may say that it protected your PC. If you trust it, choose **More info**, then **Run anyway**.
 2. Follow the steps. PugPlay is installed for you only, in `%LOCALAPPDATA%\Programs\PugPlay`, and needs no administrator rights. If WebView2, which is part of Windows 11, is missing, it is downloaded from Microsoft.
 3. On the last page, choose whether you want a desktop shortcut. PugPlay is always in the Start menu.
 4. The first time, PugPlay explains itself, asks whether to start with Windows and shows how to get a key for missing covers. You can skip that.
 
-To check that the file is the one you were meant to get, compare its SHA-256 with the published one:
+To check that your download is complete and unchanged, compare its SHA-256 with the one on the releases page:
 
 ```powershell
 Get-FileHash .\PugPlay_0.1.0_x64-setup.exe
