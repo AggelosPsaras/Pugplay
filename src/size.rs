@@ -105,6 +105,20 @@ pub fn separate(mut folders: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
+/// A folder as Windows writes it: launchers mix up slashes and capitals. If it
+/// is a link, this is where it leads.
+pub fn tidy(p: &Path) -> String {
+    let s = fs::canonicalize(p).unwrap_or_else(|_| p.into()).to_string_lossy().replace('/', "\\");
+    let s = match s.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+    };
+    match s.get(..2) {
+        Some(d) if d.ends_with(':') => d.to_uppercase() + &s[2..],
+        _ => s,
+    }
+}
+
 /// Total for all games, without counting a game inside another's folder twice.
 pub fn total(mut games: Vec<(Vec<PathBuf>, i64)>) -> i64 {
     games.sort_by_key(|(f, _)| f.iter().map(|p| key(p).len()).min().unwrap_or(0));

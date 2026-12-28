@@ -24,7 +24,7 @@ It has a desktop app and a command-line version that share the same data.
 - Your own groups of games, filled by dragging covers onto them
 - Favorites, search, sorting, a launcher filter and adjustable cover size
 - Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
-- A Storage page with the space each game uses and the free space on each drive
+- A Storage page with the space each game uses, its folder and the free space on each drive. Click a drive to see only its games
 
 ## Supported launchers
 

@@ -179,3 +179,16 @@ fn sizes_are_saved() {
     db.set_folder(&g.id, "D:\\X".as_ref()).unwrap();
     assert_eq!(db.folders().unwrap()[&g.id], PathBuf::from("D:\\X"));
 }
+
+#[test]
+fn folders_are_written_as_windows_does() {
+    let t = Tmp::new("tidy");
+    t.put("Some Game/Bin/a.exe", 1);
+    let dir = t.0.join("Some Game");
+    let messy = dir.to_string_lossy().to_lowercase().replace('\\', "/");
+    let tidy = pugplay::size::tidy(messy.as_ref());
+    assert!(tidy.ends_with("\\Some Game"), "{tidy}");
+    assert!(!tidy.contains('/') && !tidy.starts_with(r"\\?\"), "{tidy}");
+    // Gone, but still readable
+    assert_eq!(pugplay::size::tidy("c:/gone/Game".as_ref()), r"C:\gone\Game");
+}

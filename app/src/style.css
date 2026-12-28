@@ -207,16 +207,28 @@ dd { margin: 2px 0 0; font: 650 22px var(--display); letter-spacing: -.02em; }
 .storage { max-width: 1080px; margin: 0 auto; }
 .space { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 48px; align-items: end; margin: 6px 0 40px; }
 .used strong { font: 700 58px/1 var(--display); letter-spacing: -.045em; white-space: nowrap; }
-.used p, .drives p { color: var(--dim); }
+.used p { color: var(--dim); }
 .used p { margin-top: 8px; }
-.drives { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 28px; }
+.drives { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.drives button { display: grid; width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: 10px; color: var(--dim); text-align: left; }
+.drives button:hover { background: var(--raised); }
+.drives [aria-pressed="true"] { border-color: var(--gold); background: var(--raised); }
+.list-head { display: flex; align-items: baseline; gap: 16px; }
 .drives b { color: var(--text); font-weight: 600; }
 .meter { display: block; height: 6px; margin: 8px 0; border-radius: 3px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 3px; background: var(--gold); }
 .drives .meter i { background: #8d8278; }
 .biggest { list-style: none; padding: 0; margin: 10px -12px 20px; }
-.biggest button { display: grid; grid-template-columns: 40px 1fr 120px 190px; gap: 18px; align-items: center; width: 100%; padding: 8px 12px; border-radius: 10px; }
-.biggest button:hover { background: var(--raised); }
+.biggest li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 90px 270px 110px; gap: 18px; align-items: center; padding: 8px 12px; border-radius: 10px; }
+.biggest li:hover { background: var(--raised); }
+.to-game { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 18px; align-items: center; text-align: left; }
+/* The whole row opens the game, except its folder. */
+.to-game::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.to-game:focus-visible { outline: 0; }
+.to-game:focus-visible::after { outline: 2px solid var(--gold); }
+.where { position: relative; z-index: 1; min-width: 0; padding: 4px 0; font-size: 12px; line-height: 1.4; color: var(--dim); text-align: left; }
+.where > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.where:hover { color: var(--text); text-decoration: underline; }
 .thumb { width: 40px; aspect-ratio: 2 / 3; border-radius: 4px; overflow: hidden; background: var(--line); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .title { min-width: 0; }
@@ -300,6 +312,8 @@ form input { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(-
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 @media (max-width: 1000px) {
+  .biggest li { grid-template-columns: minmax(0, 1fr) 200px 90px; }
+  .when { display: none; }
   .top { padding-inline: 20px; }
   .top .search { margin-left: 8px; }
   nav { gap: 14px; margin-left: 14px; }

@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { Folders } from "./drives";
 import type { Group } from "./groups";
 
 export type Game = {
@@ -27,7 +28,8 @@ export const isRoblox = (g: Game) => g.id === "roblox:player";
 /** One game inside Roblox. `name` is null until it could be looked up. */
 export type RobloxGame = { id: number; name: string | null; icon: string | null; played: number; lastPlayed: number };
 
-export type Drive = { name: string; label: string; total: number; free: number };
+/** `used` is by games. */
+export type Drive = { name: string; label: string; total: number; free: number; used: number };
 
 /** `since` is when the session timer counts from, in Unix seconds. */
 export type Running = { id: string; since: number };
@@ -62,7 +64,9 @@ export const api = {
   orderGroups: (order: number[]) => invoke<void>("order_groups", { order }),
   refreshSize: (id: string) => invoke<void>("refresh_size", { id }),
   chooseFolder: (id: string, folder: string) => invoke<void>("choose_folder", { id, folder }),
-  storage: () => invoke<[total: number, drives: Drive[]]>("storage"),
+  storage: () => invoke<[total: number, drives: Drive[], folders: Folders]>("storage"),
+  /** Opens one of the folders `storage` gave for a game. */
+  openPlace: (id: string, folder: string) => invoke<void>("open_place", { id, folder }),
   findCovers: (quiet: boolean) => invoke<void>("find_covers", { quiet }),
   refreshCover: (id: string) => invoke<boolean>("refresh_cover", { id }),
   coverOptions: (id: string) => invoke<[url: string, thumb: string][] | null>("cover_options", { id }),

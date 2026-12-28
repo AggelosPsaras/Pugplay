@@ -169,6 +169,7 @@ fn main() {
             sizes::refresh_size,
             sizes::choose_folder,
             sizes::storage,
+            sizes::open_place,
             tracking::rescan,
             tracking::status,
             visible::visible,

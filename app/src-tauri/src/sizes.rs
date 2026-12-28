@@ -8,6 +8,7 @@ use pugplay::model::{Detect, Game};
 use pugplay::size::{self, Count, Place, Places, Shown};
 use pugplay::{minecraft, runner, scan, win};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
@@ -140,20 +141,48 @@ pub struct Drive {
     label: String,
     total: i64,
     free: i64,
+    /// By games.
+    used: i64,
 }
 
-/// Bytes used by all games together, and every fixed drive.
+fn folders(places: &Places, g: &Game) -> Vec<String> {
+    match places.of(g) {
+        Place::Folders(f) => f.iter().map(|p| size::tidy(p)).collect(),
+        Place::Ask => vec![],
+    }
+}
+
+/// Bytes used by all games together, every fixed drive, and each game's folders.
 #[tauri::command(async)]
-pub fn storage(s: State<Store>) -> Res<(i64, Vec<Drive>)> {
+pub fn storage(s: State<Store>) -> Res<(i64, Vec<Drive>, HashMap<String, Vec<String>>)> {
     let db = s.db();
     let (places, counts) = (places(&db), db.counts().map_err(text)?);
     let games = db.games().map_err(text)?;
     drop(db);
-    let sizes = games.iter().filter_map(|g| match (places.of(g), size::shown(g, counts.get(&g.id), &places.of(g))) {
-        (Place::Folders(f), Shown::Known(b)) => Some((f, b)),
-        _ => None,
+    let at: HashMap<String, Vec<String>> = games.iter().map(|g| (g.id.clone(), folders(&places, g))).collect();
+    let sizes: Vec<(Vec<PathBuf>, i64)> = games
+        .iter()
+        .filter_map(|g| match size::shown(g, counts.get(&g.id), &places.of(g)) {
+            Shown::Known(b) => Some((at[&g.id].iter().map(PathBuf::from).collect(), b)),
+            _ => None,
+        })
+        .collect();
+    let drives = win::drives().into_iter().map(|d| {
+        // Only a game's whole size is known, so with folders on two drives it counts on the first.
+        let here = sizes.iter().filter(|(f, _)| f.first().is_some_and(|f| f.starts_with(format!("{}\\", d.name))));
+        let used = size::total(here.cloned().collect());
+        Drive { name: d.name, label: d.label, total: d.total, free: d.free, used }
     });
-    let total = size::total(sizes.collect());
-    let drives = win::drives().into_iter().map(|d| Drive { name: d.name, label: d.label, total: d.total, free: d.free });
-    Ok((total, drives.collect()))
+    Ok((size::total(sizes.clone()), drives.collect(), at))
+}
+
+/// Opens one of a game's folders, and nothing else.
+#[tauri::command(async)]
+pub fn open_place(s: State<Store>, id: String, folder: String) -> Res<()> {
+    let g = game(&s, &id)?;
+    let places = places(&s.db());
+    if !folders(&places, &g).contains(&folder) || !Path::new(&folder).is_dir() {
+        return Err("That folder no longer exists".into());
+    }
+    if win::open(&folder, "") { Ok(()) } else { Err("Windows couldn't open the folder".into()) }
 }
