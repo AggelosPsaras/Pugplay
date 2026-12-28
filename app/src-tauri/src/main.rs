@@ -71,7 +71,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().any(|a| a == QUIT) {
         std::process::exit(0);
     }
-    let dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("PugPlay");
+    let dir = win::data_dir()?;
     let covers = dir.join("covers");
     std::fs::create_dir_all(&covers)?;
     let file = dir.join("pugplay.db");
@@ -80,7 +80,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if file.is_file() && !backup.exists() {
         Db::backup(&file, &backup)?;
     }
+    let new = !file.exists();
     let db = Db::open(&file)?;
+    if new {
+        db.set_setting(commands::WELCOME, "1")?;
+    }
     app.manage(presence::Presence::start(file.clone(), presence::is_on(&db)));
     app.manage(Store { db: Mutex::new(db), covers, finding: Mutex::new(()) });
     visible::start(app.handle().clone());
@@ -89,7 +93,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     // Autostart used to run the command-line tracker.
     if win::autostart_command().is_some_and(|c| c.contains("track --hidden")) {
-        let _ = win::autostart_on(&std::env::current_exe()?, "--tray");
+        let _ = commands::set_autostart(true);
     }
 
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
@@ -120,6 +124,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    win::set_name(&context.package_info().name);
     tauri::Builder::default()
         // Opening PugPlay again brings up the copy that's already running.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| if args.iter().any(|a| a == QUIT) { quit(app) } else { show(app) }))
@@ -156,6 +162,8 @@ fn main() {
             commands::open_key_page,
             commands::autostart,
             commands::set_autostart,
+            commands::welcome,
+            commands::welcomed,
             presence::discord_roblox,
             presence::set_discord_roblox,
             sizes::refresh_size,
@@ -165,7 +173,7 @@ fn main() {
             tracking::status,
             visible::visible,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("PugPlay could not start")
         .run(|_, e| {
             // No code means the last window closed, which only sends us to the tray.

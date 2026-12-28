@@ -4,17 +4,20 @@ import { api, type Game, type Ignored, type Scan } from "./api";
 import { SIZES } from "./cover";
 import { Close } from "./Icons";
 import { scanText } from "./time";
+import pug from "../../logo/pugplay-pug.svg";
 
-function Dialog({ title, wide, onClose, children }: {
+function Dialog({ title, wide, keep, onClose, children }: {
   title: string;
   wide?: boolean;
+  /** Stays open when clicked outside. */
+  keep?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} className={wide ? "wide-dialog" : undefined} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current.close()}>
+    <dialog ref={ref} className={wide ? "wide-dialog" : undefined} onClose={onClose} onMouseDown={(e) => !keep && e.target === ref.current && ref.current.close()}>
       <div className="dialog-body">
         <header>
           <h2>{title}</h2>
@@ -23,6 +26,58 @@ function Dialog({ title, wide, onClose, children }: {
         {children}
       </div>
     </dialog>
+  );
+}
+
+/** Shown once to someone new: what PugPlay does, then how to get a key for covers. */
+export function Welcome({ onClose, onError }: { onClose: () => void; onError: (e: unknown) => void }) {
+  const [auto, setAuto] = useState(false);
+  const [covers, setCovers] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const go = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // Seen is enough, however PugPlay is closed after this.
+    api.welcomed().catch(onError);
+    api.autostart().then(setAuto, onError);
+  }, []);
+  useEffect(() => go.current?.focus(), [covers, saved]);
+  if (covers) return (
+    <Dialog key="covers" title="Get missing covers" keep onClose={onClose}>
+      <CoverKey onError={onError} onSaved={setSaved} />
+      {!saved && <p className="muted">You can also do this later, under Advanced in Settings.</p>}
+      <div className="steps-end">
+        <button className="quiet" onClick={() => setCovers(false)}>Back</button>
+        <form method="dialog"><button ref={go} className={saved ? "primary" : "quiet"}>{saved ? "Done" : "Skip"}</button></form>
+      </div>
+    </Dialog>
+  );
+  return (
+    <Dialog key="hello" title="Welcome to PugPlay" keep onClose={onClose}>
+      <div className="welcome">
+        <img src={pug} alt="" />
+        <dl>
+          <dt>Your games, in one place</dt>
+          <dd>PugPlay finds your games from Steam, Epic Games, Ubisoft Connect, Riot Games, HoYoPlay, Minecraft and Roblox. Add anything else with the + at the top.</dd>
+          <dt>Playtime counts by itself</dt>
+          <dd>Start games here or as you always do. Close this window and PugPlay keeps counting from the tray, next to the clock.</dd>
+          <dt>Your playtime stays on this PC</dt>
+          <dd>There is no account. Only the covers on the next page need a free key, and you can skip that.</dd>
+        </dl>
+      </div>
+      <label className="row">
+        <span>Start with Windows<small>So no playtime is missed. You can change this in Settings.</small></span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={auto}
+          onChange={(e) => {
+            const on = e.target.checked;
+            api.setAutostart(on).then(() => setAuto(on), onError);
+          }}
+        />
+      </label>
+      <button ref={go} className="primary next" onClick={() => setCovers(true)}>Next</button>
+    </Dialog>
   );
 }
 
@@ -174,12 +229,13 @@ export function CoverPicker({ game, onClose, onDone }: { game: Game; onClose: ()
 }
 
 /** The key goes straight to Windows Credential Manager and is never read back here. */
-function CoverKey({ onError }: { onError: (e: unknown) => void }) {
+function CoverKey({ onError, onSaved }: { onError: (e: unknown) => void; onSaved?: (on: boolean) => void }) {
   const [saved, setSaved] = useState<boolean | null>(null);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => void api.hasKey().then(setSaved, onError), []);
+  useEffect(() => { if (saved !== null) onSaved?.(saved); }, [saved]);
 
   function save(k: string) {
     setBusy(true);
@@ -197,9 +253,9 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
 
   return (
     <>
-      <h3>Covers from SteamGridDB</h3>
+      {!onSaved && <h3>Covers from SteamGridDB</h3>}
       <p className="muted">
-        Fills in covers Steam doesn't have. PugPlay sends the names of those games.
+        SteamGridDB is a free website with covers for games that Steam has none for. PugPlay sends it the names of those games.
       </p>
       {saved ? (
         <div className="row">
@@ -208,13 +264,17 @@ function CoverKey({ onError }: { onError: (e: unknown) => void }) {
         </div>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
+          <ol className="steps">
+            <li><button type="button" className="link" onClick={() => void api.openKeyPage()}>Open SteamGridDB</button> and sign in with your Steam account.</li>
+            <li>Go to Preferences, then API, and choose Generate API key.</li>
+            <li>Copy the key and paste it here:</li>
+          </ol>
           <label htmlFor="key">API key</label>
           <div className="file">
             <input id="key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
             <button className="quiet" disabled={busy || !key.trim()}>{busy ? "Checking" : "Save"}</button>
           </div>
           {error && <p className="error" role="alert">{error}</p>}
-          <button type="button" className="link" onClick={() => void api.openKeyPage()}>Get a free key</button>
         </form>
       )}
     </>

@@ -1,15 +1,25 @@
-# Builds PugPlay from the current code and restarts it.
+# Builds PugPlay from the current code, installs it over the installed copy
+# and starts it. Playtime, settings and covers stay as they are.
 # Plain ASCII only: Windows PowerShell misreads anything else in this file.
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $out = Join-Path $root 'target\release'
-$app = Join-Path $out 'pugplay-app.exe'
 $cli = Join-Path $out 'pugplay.exe'
-$backup = Join-Path $root 'target\before-update'
+# Before there was an installer, PugPlay ran from the build folder.
+$built = Join-Path $out 'pugplay-app.exe'
 
 function Get-Copy($path) {
     Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($path)) -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $path }
+}
+
+function Get-Installed {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PugPlay'
+    $folder = (Get-ItemProperty $key -ErrorAction SilentlyContinue).InstallLocation
+    if ($folder) {
+        $app = Join-Path $folder.Trim('"') 'pugplay-app.exe'
+        if (Test-Path $app) { return $app }
+    }
 }
 
 # Output goes straight to the window, so build errors can be read in full.
@@ -34,57 +44,54 @@ function Stop-Update($message) {
     exit 1
 }
 
+function Assert-NoGame {
+    $running = Get-Running
+    if (-not $running) { Stop-Update 'Could not check whether a game is running. The installed PugPlay was left as it was.' }
+    if ($running -like 'Running: *') {
+        Stop-Update "$running. Close it first, so no playtime is lost. The installed PugPlay was left as it was."
+    }
+}
+
 if (Get-Copy $cli) {
     Stop-Update 'The command-line version is running. Stop it with Ctrl+C in its window, or end pugplay.exe in Task Manager if it runs hidden. Then try again.'
 }
 
-try {
-    $running = Get-Running
-    if (-not $running) {
-        Write-Host 'Building the command-line version first, to check for running games'
-        Invoke-Build $root 'cargo' @('build', '--release')
-        $running = Get-Running
-    }
-} catch { Stop-Update "$_ PugPlay was left as it was." }
-if (-not $running) { Stop-Update 'Could not check whether a game is running. PugPlay was left as it was.' }
-if ($running -like 'Running: *') {
-    Stop-Update "$running. Close it first, so no playtime is lost. PugPlay was left as it was."
-}
-
-if (Get-Copy $app) {
+if (Get-Copy $built) {
+    # Windows can't replace a program while it runs.
+    Assert-NoGame
     Write-Host 'Closing PugPlay'
-    & $app --quit | Out-Null
+    & $built --quit | Out-Null
     $until = (Get-Date).AddSeconds(30)
-    while ((Get-Copy $app) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 250 }
-    if (Get-Copy $app) {
+    while ((Get-Copy $built) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 250 }
+    if (Get-Copy $built) {
         Stop-Update "PugPlay didn't close. Choose Quit in its tray menu, then run this again."
     }
 }
 
-$failed = $null
+# An installed copy keeps running, and counting, until the new one is ready.
 try {
-    New-Item -ItemType Directory -Force $backup | Out-Null
-    foreach ($f in $app, $cli) { if (Test-Path $f) { Copy-Item $f $backup -Force } }
-
     Write-Host 'Building the command-line version'
     Invoke-Build $root 'cargo' @('build', '--release')
-    Write-Host 'Building the desktop app'
-    $web = Join-Path $root 'app'
-    if (-not (Test-Path (Join-Path $web 'node_modules'))) { Invoke-Build $web 'npm.cmd' @('install') }
-    Invoke-Build $web 'npx.cmd' @('tauri', 'build', '--no-bundle')
+    Write-Host 'Building the desktop app and its installer'
+    $setup = & (Join-Path $root 'installer.ps1') | Select-Object -Last 1
 } catch {
-    $failed = $_
-    # Both go back, so they always belong together.
-    foreach ($f in $app, $cli) {
-        $old = Join-Path $backup (Split-Path $f -Leaf)
-        if (Test-Path $old) { Copy-Item $old $f -Force -ErrorAction Continue }
+    Write-Host "Update failed: $_" -ForegroundColor Red
+    $old = Get-Installed
+    if ($old) {
+        if (-not (Get-Copy $old)) { Start-Process $old }
+        Write-Host 'The installed version is still there.'
     }
+    exit 1
 }
 
-if (Test-Path $app) { Start-Process $app }
-if ($failed) {
-    Write-Host "Update failed: $failed" -ForegroundColor Red
-    if (Test-Path $app) { Write-Host 'The old version is running again.' }
+Assert-NoGame
+Write-Host 'Installing'
+# Silent. It closes a running copy the normal way and points autostart at the installed one.
+$code = (Start-Process $setup -ArgumentList '/S' -Wait -PassThru).ExitCode
+$app = Get-Installed
+if ($app) { Start-Process $app }
+if ($code -ne 0 -or -not $app) {
+    Write-Host "Update failed: the installer ended with code $code." -ForegroundColor Red
     exit 1
 }
 Write-Host 'PugPlay is updated and running.' -ForegroundColor Green

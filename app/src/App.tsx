@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { api, isMinecraft, plain, type Game, type Running, type Status } from "./api";
 import { open } from "@tauri-apps/plugin-dialog";
-import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
+import { AddGame, CoverPicker, LauncherPicker, Settings, Welcome } from "./Dialogs";
 import { Card } from "./Card";
 import { coverSize } from "./cover";
 import { drag, type Over } from "./drag";
@@ -57,7 +57,7 @@ export default function App() {
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("gridSort") as Sort) || "name");
   const [names, setNames] = useState(() => localStorage.getItem("showNames") === "1");
   const [cover, setCover] = useState(() => coverSize(localStorage.getItem("coverSize")));
-  const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
+  const [dialog, setDialog] = useState<"add" | "settings" | "welcome" | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; of: For } | null>(null);
   // The menu that was open when the mouse was pressed, which closes it.
   const pressedOn = useRef<For["kind"]>(undefined);
@@ -103,6 +103,7 @@ export default function App() {
     // Also if it failed, so the message can be seen.
     load().then(() => setReady(true));
     api.status().then(setStatus, fail);
+    api.welcome().then((on) => on && setDialog("welcome"), fail);
     const off = listen<Status>("status", (e) => {
       setStatus(e.payload);
       later();
@@ -174,6 +175,8 @@ export default function App() {
   const all = games ?? [];
   const playing = status?.playing ?? NOTHING;
   const now = live(all, playing);
+  // Nothing to show yet, but the first scan isn't done.
+  const looking = !all.length && (status?.scanning || status?.lastScan === null);
   const stateOf = (g: Game): State =>
     playing.some((p) => p.id === g.id) ? "running" : status?.client.includes(g.id) ? "client" : undefined;
   const stores = useMemo(() => {
@@ -564,10 +567,11 @@ export default function App() {
           {games && shown.length === 0 && (typeof tab === "number" && !members.length ? <p className="empty">Drag games here</p> : (
             <div className="empty">
               <img src={pug} alt="" />
-              <p>{query ? `Nothing here matches "${query}"` : chosen.length ? `Nothing here from ${chosen.join(" or ")}` : "No games found yet"}</p>
+              <p>{query ? `Nothing here matches "${query}"` : chosen.length ? `Nothing here from ${chosen.join(" or ")}` : looking ? "Looking for your games" : "No games found yet"}</p>
+              {!all.length && !looking && !query && !chosen.length && <p>Games you install show up by themselves. For anything else, choose its program.</p>}
               {chosen.length > 0
                 ? <button className="quiet" onClick={() => setStores(NO_STORES)}>Clear filter</button>
-                : <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>}
+                : !looking && <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>}
             </div>
           ))}
         </section>
@@ -597,6 +601,7 @@ export default function App() {
       )}
 
       {menu && menuNow && <Menu key={JSON.stringify(menu.of)} x={menu.x} y={menu.y} title={menuNow[0]} items={menuNow[1]} onClose={closeMenu} />}
+      {dialog === "welcome" && ready && <Welcome onClose={() => setDialog(null)} onError={fail} />}
       {dialog === "add" && (
         <AddGame
           onClose={() => setDialog(null)}

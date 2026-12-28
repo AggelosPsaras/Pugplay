@@ -47,7 +47,7 @@ PugPlay - every launcher, one playtime tracker
     pub fn run() -> Res<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA")?).join("PugPlay");
+        let dir = win::data_dir()?;
         std::fs::create_dir_all(&dir)?;
         let mut db = Db::open(&dir.join("pugplay.db"))?;
         match a.as_slice() {
@@ -77,9 +77,9 @@ PugPlay - every launcher, one playtime tracker
             ["unignore", rest @ ..] if !rest.is_empty() => ignore(&db, &rest.join(" "), false),
             ["play", rest @ ..] if !rest.is_empty() => play(&mut db, &rest.join(" ")),
             ["autostart", "on"] => {
-                // Prefer the desktop app, which tracks from the tray.
+                // Prefer the desktop app, which tracks from the tray, and the installed one most.
                 let me = std::env::current_exe()?;
-                let app = me.with_file_name(win::APP_EXE);
+                let app = win::installed_app().unwrap_or_else(|| me.with_file_name(win::APP_EXE));
                 if app.is_file() {
                     win::autostart_on(&app, "--tray")?;
                     println!("PugPlay will start in the tray from your next sign-in.");

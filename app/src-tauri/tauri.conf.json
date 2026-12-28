@@ -16,5 +16,23 @@
       "assetProtocol": { "enable": true, "scope": ["$LOCALDATA/PugPlay/covers/**"] }
     }
   },
-  "bundle": { "active": true, "targets": ["nsis"], "icon": ["../../logo/pugplay.ico"], "windows": { "nsis": { "installerIcon": "../../logo/pugplay.ico" } } }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../../logo/pugplay.ico"],
+    "publisher": "PugPlay",
+    "homepage": "https://github.com/AggelosPsaras/Pugplay",
+    "shortDescription": "Game launcher and playtime tracker",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "../../logo/pugplay.ico",
+        "sidebarImage": "nsis/sidebar.bmp",
+        "uninstallerIcon": "../../logo/pugplay.ico",
+        "installerHooks": "nsis/hooks.nsh",
+        "languages": ["English"],
+        "customLanguageFiles": { "English": "nsis/English.nsh" }
+      }
+    }
+  }
 }

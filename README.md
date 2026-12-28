@@ -42,7 +42,26 @@ PugPlay looks for installed games when it starts, when you open its window and a
 
 ## Installation
 
-There is no ready-made download yet, so PugPlay has to be built from source. It is developed and tested on Windows 11.
+PugPlay is developed and tested on Windows 11, 64-bit. There is no download yet: for now, build the installer yourself as described under [Build](#build). Once you have it:
+
+1. Open `PugPlay_0.1.0_x64-setup.exe`. It isn't signed, so Windows may say that it protected your PC. If you trust where the file came from, choose **More info**, then **Run anyway**.
+2. Follow the steps. PugPlay is installed for you only, in `%LOCALAPPDATA%\Programs\PugPlay`, and needs no administrator rights. If WebView2, which is part of Windows 11, is missing, it is downloaded from Microsoft.
+3. On the last page, choose whether you want a desktop shortcut. PugPlay is always in the Start menu.
+4. The first time, PugPlay explains itself, asks whether to start with Windows and shows how to get a key for missing covers. You can skip that.
+
+To check that the file is the one you were meant to get, compare its SHA-256 with the published one:
+
+```powershell
+Get-FileHash .\PugPlay_0.1.0_x64-setup.exe
+```
+
+**New version:** open the newer installer. It closes PugPlay, which saves the current session, and keeps your playtime, settings and covers.
+
+**Uninstall:** in Windows Settings, open Apps, then Installed apps, and choose PugPlay. This removes the app and its autostart entry. Your playtime, settings and covers are kept unless you tick **Also delete my playtime, settings and covers**.
+
+The installer contains the desktop app. The command-line version has to be built from source.
+
+## Building from source
 
 ### Requirements
 
@@ -60,13 +79,11 @@ cd Pugplay
 # Command-line version
 cargo build --release
 
-# Desktop app
-cd app
-npm install
-npx tauri build --no-bundle
+# Desktop app and its installer
+.\installer.ps1
 ```
 
-Both programs are created in `target\release`: `pugplay-app.exe` is the desktop app and `pugplay.exe` is the command-line version. Keep them in the same folder.
+`installer.ps1` shows where the installer is, its size and its SHA-256. It also makes sure that no folder names from your PC end up inside. The command-line version is `target\release\pugplay.exe`.
 
 ### Update
 
@@ -76,7 +93,7 @@ After changing the code, run this in the project root:
 .\update.ps1
 ```
 
-It closes PugPlay, which saves the current session, builds both programs and starts PugPlay again. If the build fails, it shows the error and starts the old version. It does nothing while a game is running.
+It builds both programs, closes PugPlay, which saves the current session, installs the new version over the old one and starts it. If the build fails, it shows the error and the installed version stays. It installs nothing while a game is running.
 
 ### Development
 
@@ -90,11 +107,11 @@ It closes PugPlay, which saves the current session, builds both programs and sta
 
 ### Desktop app
 
-Open `pugplay-app.exe`. Click a game to open its page, or right-click it for more options, such as adding it to a group or to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu or run `pugplay-app.exe --quit`.
+Open PugPlay from the Start menu. Click a game to open its page, or right-click it for more options, such as adding it to a group or to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu or run `pugplay-app.exe --quit`.
 
 To make a group, click the + above the covers and type a name. Then drag covers onto it, or use Add to group in a game's right-click menu. A game can be in several groups. Hold Ctrl and click to select several games at once, or press Ctrl+Space on the keyboard. Right-click a group to rename, move or delete it, or drag it to another place. Deleting a group never removes its games, and can be undone. The funnel beside Sort by shows only the launchers you choose.
 
-To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings. PugPlay never replaces a cover you chose yourself.
+To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings, which lists the steps. PugPlay also offers this the first time you open it. PugPlay never replaces a cover you chose yourself.
 
 ### Command line
 
@@ -130,7 +147,7 @@ Some games have their own rules:
 
 ## Privacy
 
-- PugPlay has no account, analytics or telemetry. Your library and playtime stay on your PC, in `%LOCALAPPDATA%\PugPlay`.
+- PugPlay has no account, analytics or telemetry. Your library and playtime stay on your PC, in `%LOCALAPPDATA%\PugPlay`. Uninstalling keeps them unless you ask to delete them.
 - It does not read or change game memory, inject code, draw over games or simulate input.
 - To recognise games, it reads the names and paths of running programs. For Java programs, it also checks whether the command line belongs to Minecraft. That line can contain a login token, so it is never saved or logged.
 - To detect whether you are playing, it checks how long ago the last input was, not what you typed.
@@ -148,6 +165,7 @@ Some games have their own rules:
 | `src` | Core library and command-line version, in Rust |
 | `app/src-tauri` | Desktop app: window, tray and commands, using Tauri |
 | `app/src` | Interface, in React and TypeScript |
+| `app/src-tauri/nsis` | What the installer does and says |
 | `logo` | The logo in each size, and the Windows icon |
 | `tests`, `app/tests` | Tests |
 

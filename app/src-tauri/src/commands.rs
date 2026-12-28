@@ -14,13 +14,18 @@ use std::path::Path;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, State};
 
-const KEY: &str = "PugPlay SteamGridDB key";
+fn key_name() -> String {
+    format!("{} SteamGridDB key", win::name())
+}
+
+/// Set for a new database until the welcome was shown.
+pub const WELCOME: &str = "welcome";
 
 const NO_KEY: &str = "Add a SteamGridDB key under Advanced in Settings first";
 
 /// Where covers come from. This is the one place to change to use another server.
 fn provider() -> Option<Box<dyn CoverProvider>> {
-    Some(Box::new(SteamGridDb::new(&win::secret::get(KEY)?)))
+    Some(Box::new(SteamGridDb::new(&win::secret::get(&key_name())?)))
 }
 
 pub type Res<T> = Result<T, String>;
@@ -372,7 +377,7 @@ pub fn choose_cover(s: State<Store>, id: String, url: String) -> Res<()> {
 /// The key itself is never sent to the interface.
 #[tauri::command(async)]
 pub fn has_key() -> bool {
-    win::secret::get(KEY).is_some()
+    win::secret::get(&key_name()).is_some()
 }
 
 /// Checks and saves the SteamGridDB key. An empty one removes it.
@@ -380,14 +385,14 @@ pub fn has_key() -> bool {
 pub fn set_key(s: State<Store>, key: String) -> Res<()> {
     let key = key.trim();
     if key.is_empty() {
-        win::secret::delete(KEY);
+        win::secret::delete(&key_name());
         return Ok(());
     }
     if !key.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(covers::Error::BadKey.to_string());
     }
     SteamGridDb::new(key).check().map_err(text)?;
-    if !win::secret::set(KEY, key) {
+    if !win::secret::set(&key_name(), key) {
         return Err("Windows couldn't save the key".into());
     }
     s.db().retry_art().map_err(text)
@@ -398,6 +403,17 @@ pub fn open_key_page() {
     win::open("https://www.steamgriddb.com/profile/preferences/api", "");
 }
 
+/// Whether to explain PugPlay to someone who just installed it.
+#[tauri::command(async)]
+pub fn welcome(s: State<Store>) -> bool {
+    s.db().setting(WELCOME).ok().flatten().as_deref() == Some("1")
+}
+
+#[tauri::command(async)]
+pub fn welcomed(s: State<Store>) -> Res<()> {
+    s.db().set_setting(WELCOME, "0").map_err(text)
+}
+
 #[tauri::command(async)]
 pub fn autostart() -> bool {
     win::autostart_command().is_some()
@@ -406,7 +422,9 @@ pub fn autostart() -> bool {
 #[tauri::command(async)]
 pub fn set_autostart(on: bool) -> Res<()> {
     if on {
-        win::autostart_on(&std::env::current_exe().map_err(text)?, "--tray").map_err(text)
+        // Always the installed copy, also when this one was built by hand.
+        let app = win::installed_app().map_or_else(std::env::current_exe, Ok).map_err(text)?;
+        win::autostart_on(&app, "--tray").map_err(text)
     } else {
         win::autostart_off().map_err(text)
     }

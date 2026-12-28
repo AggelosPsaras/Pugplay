@@ -281,6 +281,18 @@ form input { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(-
 [role="switch"]:checked { background: var(--gold); }
 [role="switch"]:checked::after { translate: 17px; background: var(--on-gold); }
 
+.steps { margin: 0; padding-left: 20px; }
+.steps li { padding: 4px 0; }
+.steps .link { font: inherit; font-weight: 600; }
+.steps-end { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
+.steps-end .primary { margin-top: 0; }
+.next { display: block; margin-left: auto; }
+.welcome { display: flex; gap: 20px; align-items: flex-start; }
+.welcome img { flex: none; width: 104px; margin-top: 4px; }
+.welcome dl { display: block; margin: 0 0 10px; }
+.welcome dt { color: var(--text); font-weight: 600; }
+.welcome dd { margin: 2px 0 14px; font: inherit; letter-spacing: 0; color: var(--dim); }
+
 .toasts { position: fixed; inset: auto 0 24px; display: grid; justify-items: center; pointer-events: none; z-index: 6; }
 .toast { display: flex; gap: 16px; max-width: 560px; padding: 11px 16px; border-radius: 10px; background: var(--text); color: #1c1917; font-weight: 500; box-shadow: 0 10px 30px #0009; pointer-events: auto; }
 .toast.bad { background: #f0907c; }

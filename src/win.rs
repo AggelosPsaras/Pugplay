@@ -16,6 +16,24 @@ use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// PugPlay's name, or a test build's own, which then has its own data, lock,
+/// autostart entry and key.
+pub fn name() -> &'static str {
+    NAME.get().map_or("PugPlay", |n| n)
+}
+
+/// Call before anything else here.
+pub fn set_name(name: &str) {
+    let _ = NAME.set(name.into());
+}
+
+/// Where the database and the covers are.
+pub fn data_dir() -> Result<std::path::PathBuf, std::env::VarError> {
+    Ok(std::path::PathBuf::from(std::env::var("LOCALAPPDATA")?).join(name()))
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -155,7 +173,7 @@ impl Idle {
 /// False if another tracker is already running. Held until the program exits.
 pub fn single_instance() -> bool {
     unsafe {
-        let h = CreateMutexW(null(), 0, wide("Local\\PugPlayTracker").as_ptr());
+        let h = CreateMutexW(null(), 0, wide(&format!("Local\\{}Tracker", name())).as_ptr());
         let taken = GetLastError() == ERROR_ALREADY_EXISTS;
         if taken && !h.is_null() {
             // Holding on to it would keep the lock alive after its owner quits.
@@ -185,19 +203,27 @@ const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// The command Windows runs at sign-in, if autostart is on.
 pub fn autostart_command() -> Option<String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN).ok()?.get_value("PugPlay").ok()
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN).ok()?.get_value(name()).ok()
+}
+
+/// The desktop app as the installer put it on this PC.
+pub fn installed_app() -> Option<std::path::PathBuf> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{}", name());
+    let dir: String = RegKey::predef(HKEY_CURRENT_USER).open_subkey(key).ok()?.get_value("InstallLocation").ok()?;
+    Some(std::path::Path::new(dir.trim_matches('"')).join(APP_EXE)).filter(|p| p.is_file())
 }
 
 pub fn autostart_on(exe: &std::path::Path, args: &str) -> std::io::Result<()> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
-    k.set_value("PugPlay", &format!("\"{}\" {args}", exe.display()))
+    k.set_value(name(), &format!("\"{}\" {args}", exe.display()))
 }
 
 pub fn autostart_off() -> std::io::Result<()> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (k, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
-    match k.delete_value("PugPlay") {
+    match k.delete_value(name()) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
