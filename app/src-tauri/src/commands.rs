@@ -4,6 +4,7 @@ use crate::sizes::{self, Sizes};
 use crate::tracking::Tracking;
 use crate::Store;
 use pugplay::covers::{self, CoverProvider, Finder, Shape, SteamGridDb};
+use pugplay::db::{group_name, Group};
 use pugplay::launchers::{self, Opened};
 use pugplay::model::{Detect, Game};
 use pugplay::size::{self, Place, Shown};
@@ -166,6 +167,46 @@ pub fn play(s: State<Store>, id: String) -> Res<Played> {
 pub fn set_favorite(s: State<Store>, id: String, on: bool) -> Res<()> {
     let g = game(&s, &id)?;
     s.db().set_favorite(&g.id, on).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn groups(s: State<Store>) -> Res<Vec<Group>> {
+    s.db().groups().map_err(text)
+}
+
+/// Returns the new group's id.
+#[tauri::command(async)]
+pub fn add_group(s: State<Store>, name: String, games: Vec<String>) -> Res<i64> {
+    let mut db = s.db();
+    let name = group_name(&name, &db.groups().map_err(text)?, None)?;
+    db.add_group(&name, &games).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn rename_group(s: State<Store>, id: i64, name: String) -> Res<()> {
+    let db = s.db();
+    let name = group_name(&name, &db.groups().map_err(text)?, Some(id))?;
+    db.rename_group(id, &name).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn delete_group(s: State<Store>, id: i64) -> Res<()> {
+    s.db().delete_group(id).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn restore_group(s: State<Store>, group: Group, order: Vec<i64>) -> Res<()> {
+    s.db().restore_group(&group, &order).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn set_in_group(s: State<Store>, id: i64, games: Vec<String>, on: bool) -> Res<()> {
+    s.db().set_in_group(id, &games, on).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn order_groups(s: State<Store>, order: Vec<i64>) -> Res<()> {
+    s.db().order_groups(&order).map_err(text)
 }
 
 /// Installed Minecraft launchers as (key, name), and the key of the one in use.

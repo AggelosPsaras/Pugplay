@@ -2564,6 +2564,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "rusqlite",
+ "serde",
  "serde_json",
  "ureq",
  "windows-sys 0.59.0",

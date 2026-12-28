@@ -21,7 +21,8 @@ It has a desktop app and a command-line version that share the same data.
 - Playtime for each Roblox game, on Roblox's page
 - Separate totals for time actually played and time the game was open
 - A banner with the running game and a session timer, or your recent games
-- Favorites, search, sorting and adjustable cover size
+- Your own groups of games, filled by dragging covers onto them
+- Favorites, search, sorting, a launcher filter and adjustable cover size
 - Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
 - A Storage page with the space each game uses and the free space on each drive
 
@@ -89,7 +90,9 @@ It closes PugPlay, which saves the current session, builds both programs and sta
 
 ### Desktop app
 
-Open `pugplay-app.exe`. Click a game to open its page, or right-click it for more options, such as adding it to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu or run `pugplay-app.exe --quit`.
+Open `pugplay-app.exe`. Click a game to open its page, or right-click it for more options, such as adding it to a group or to Favorites, choosing a cover or ignoring it. Closing the window keeps PugPlay tracking in the system tray. To stop it, choose Quit in the tray menu or run `pugplay-app.exe --quit`.
+
+To make a group, click the + above the covers and type a name. Then drag covers onto it, or use Add to group in a game's right-click menu. A game can be in several groups. Hold Ctrl and click to select several games at once, or press Ctrl+Space on the keyboard. Right-click a group to rename, move or delete it, or drag it to another place. Deleting a group never removes its games, and can be undone. The funnel beside Sort by shows only the launchers you choose.
 
 To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings. PugPlay never replaces a cover you chose yourself.
 

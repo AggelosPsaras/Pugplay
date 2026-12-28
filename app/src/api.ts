@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { Group } from "./groups";
 
 export type Game = {
   id: string;
@@ -51,6 +52,14 @@ export const api = {
   setCover: (id: string, file: string) => invoke<void>("set_cover", { id, file }),
   clearCover: (id: string) => invoke<void>("clear_cover", { id }),
   setFavorite: (id: string, on: boolean) => invoke<void>("set_favorite", { id, on }),
+  groups: () => invoke<Group[]>("groups"),
+  addGroup: (name: string, games: string[]) => invoke<number>("add_group", { name, games }),
+  renameGroup: (id: number, name: string) => invoke<void>("rename_group", { id, name }),
+  deleteGroup: (id: number) => invoke<void>("delete_group", { id }),
+  /** `order` is the whole row, with this group in its old place. */
+  restoreGroup: (group: Group, order: number[]) => invoke<void>("restore_group", { group, order }),
+  setInGroup: (id: number, games: string[], on: boolean) => invoke<void>("set_in_group", { id, games, on }),
+  orderGroups: (order: number[]) => invoke<void>("order_groups", { order }),
   refreshSize: (id: string) => invoke<void>("refresh_size", { id }),
   chooseFolder: (id: string, folder: string) => invoke<void>("choose_folder", { id, folder }),
   storage: () => invoke<[total: number, drives: Drive[]]>("storage"),

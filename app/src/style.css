@@ -119,6 +119,9 @@ section + section { margin-top: 36px; }
 .go:disabled { opacity: .75; }
 .go svg { width: 14px; height: 14px; }
 .go span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selected .face { outline: 3px solid var(--gold); outline-offset: 2px; }
+.tick { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gold); color: var(--on-gold); }
+.tick svg { width: 15px; height: 15px; }
 .name { position: absolute; inset: 14px; overflow: hidden; font: 650 21px/1.08 var(--display); letter-spacing: -.03em; overflow-wrap: break-word; }
 .name.long { font-size: 17px; }
 .face:has(.now) .name { top: 42px; }
@@ -133,11 +136,38 @@ section + section { margin-top: 36px; }
 }
 
 .bar { display: flex; align-items: center; gap: 24px; margin-bottom: 18px; }
-.stores { flex: 1; display: flex; flex-wrap: wrap; gap: 4px 18px; }
-.stores button { padding: 5px 0; color: var(--dim); border-bottom: 2px solid transparent; }
-.stores button:hover { color: var(--text); }
-.stores [aria-pressed="true"] { color: var(--text); border-color: var(--gold); }
-.stores i { font-style: normal; font-size: 12px; color: var(--dim); }
+/* While dragging, the row stays in reach however far down the library is. */
+.dragging .bar { position: sticky; top: -10px; z-index: 3; margin-inline: -32px; padding: 8px 32px; margin-block: -8px 10px; background: var(--tint); }
+.dragging, .dragging * { cursor: grabbing !important; }
+.dragging .tile { pointer-events: none; }
+.ghost { position: fixed; top: 0; left: 0; z-index: 8; max-width: 260px; padding: 6px 12px; border-radius: 8px; background: var(--gold); color: var(--on-gold); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-shadow: 0 8px 24px #0009; pointer-events: none; }
+.groups { position: relative; flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; gap: 18px; white-space: nowrap; }
+.groups button { flex: none; max-width: 200px; padding: 5px 0; color: var(--dim); border-bottom: 2px solid transparent; }
+.groups button:hover { color: var(--text); }
+.groups [aria-pressed="true"] { color: var(--text); border-color: var(--gold); }
+.groups button > span { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.groups i { margin-left: 5px; font-style: normal; font-size: 12px; color: var(--dim); }
+.groups [data-drop].into { color: var(--on-gold); background: var(--gold); border-radius: 6px; box-shadow: 0 0 0 6px var(--gold); }
+.groups .into i { color: inherit; }
+.groups .before { box-shadow: -9px 0 0 -7px var(--gold); }
+.groups .after { box-shadow: 9px 0 0 -7px var(--gold); }
+.groups .add { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; opacity: .35; transition: opacity .15s; }
+.bar:hover .add, .groups:focus-within .add { opacity: 1; }
+.groups .new { padding: 3px 10px; border: 1px dashed var(--dim); border-radius: 7px; color: var(--text); }
+.groups .new[data-drop].into { border-color: var(--gold); box-shadow: none; }
+.groups form { display: block; }
+.groups input { width: 124px; height: 30px; padding: 0 9px; }
+.more { position: relative; }
+.more .menu { position: absolute; top: 32px; left: -8px; z-index: 4; }
+.more .menu button { max-width: none; padding: 7px 10px; border: 0; color: var(--text); }
+.more .menu [data-drop].into { box-shadow: none; }
+.more .menu .before { box-shadow: 0 -2px var(--gold); }
+.more .menu .after { box-shadow: 0 2px var(--gold); }
+.measure { position: absolute; visibility: hidden; height: 0; width: 0; overflow: hidden; display: flex; }
+.filter { display: flex; align-items: center; margin-right: -14px; }
+.filter .icon { position: relative; width: 34px; height: 34px; }
+.filter .on { color: var(--text); }
+.filter .on::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
 .sort { white-space: nowrap; color: var(--dim); }
 select { margin-left: 8px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--tint), #fff 14%); border-radius: 7px; background: color-mix(in srgb, var(--tint), #fff 7%); }
 option { background: var(--raised); }
@@ -197,9 +227,18 @@ dd { margin: 2px 0 0; font: 650 22px var(--display); letter-spacing: -.02em; }
 .size small { display: block; font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; font-weight: 400; }
 dd .link { font: inherit; }
 
-.menu { position: fixed; z-index: 5; width: 218px; padding: 6px; border-radius: 10px; background: #26211e; border: 1px solid var(--line); box-shadow: 0 14px 40px #000a; }
+.menu { position: fixed; z-index: 5; width: 218px; max-height: min(460px, calc(100vh - 16px)); overflow-y: auto; scrollbar-width: thin; padding: 6px; border-radius: 10px; background: #26211e; border: 1px solid var(--line); box-shadow: 0 14px 40px #000a; }
 .menu p { padding: 5px 10px 7px; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu button { display: block; width: 100%; padding: 7px 10px; border-radius: 6px; }
+.menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 6px; }
+.menu button > span:not(.box) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu button > svg { width: 14px; height: 14px; color: var(--dim); }
+.menu button > span + svg { rotate: 180deg; }
+.menu .up { gap: 6px; margin-bottom: 2px; font-size: 12px; color: var(--dim); }
+.menu form { padding: 2px 4px 4px; }
+.box { flex: none; display: grid; place-items: center; width: 17px; height: 17px; border: 1.5px solid var(--dim); border-radius: 5px; }
+.box svg { width: 13px; height: 13px; }
+.box.true { border-color: var(--gold); background: var(--gold); color: var(--on-gold); }
+.box.mixed::after { content: ""; width: 9px; height: 2px; border-radius: 1px; background: var(--gold); }
 .menu button:hover, .menu button:focus { background: #3a332e; outline: 0; }
 
 dialog { margin: auto; width: min(460px, calc(100vw - 40px)); max-height: 80vh; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text); }
@@ -254,8 +293,8 @@ form input { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(-
   nav { gap: 14px; margin-left: 14px; }
   main { padding-inline: 20px; }
   .hero { margin-inline: -20px; padding-inline: 20px; gap: 20px; }
-  .bar { flex-wrap: wrap; gap: 10px 20px; }
-  .stores { flex-basis: 100%; }
+  .bar { gap: 20px; }
+  .dragging .bar { margin-inline: -20px; padding-inline: 20px; }
 }
 
 /* Windows has animations turned off, or nobody can see the window. */

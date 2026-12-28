@@ -1,13 +1,16 @@
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { api, isMinecraft, plain, type Game, type Running, type Status } from "./api";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AddGame, CoverPicker, LauncherPicker, Settings } from "./Dialogs";
 import { Card } from "./Card";
 import { coverSize } from "./cover";
+import { drag, type Over } from "./drag";
 import { GamePage } from "./GamePage";
+import { Groups, type GroupTab } from "./GroupRow";
+import { checked, inTab, moved, openTab, savedTab, type Group, type Tab } from "./groups";
 import { Hero } from "./Hero";
-import { Plus, Search, Sliders } from "./Icons";
+import { Close, Funnel, Plus, Search, Sliders } from "./Icons";
 import { Loading } from "./Loading";
 import { byRecent, live, playLabel, shelf, type State } from "./now";
 import { Storage } from "./Storage";
@@ -20,8 +23,15 @@ type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
 const SORTS: [Sort, string][] = [["name", "Name"], ["recent", "Recent"], ["played", "Most played"], ["size", "Size"]];
 const NOTHING: Running[] = [];
-/** Stands beside the launchers as a filter. No launcher has this name. */
-const FAVORITES = "*favorites";
+const NO_STORES: string[] = [];
+/** What a menu is for. */
+type For =
+  | { kind: "games"; ids: string[] }
+  /** The groups of one game, from its page. */
+  | { kind: "groups"; ids: string[] }
+  | { kind: "group"; id: number }
+  | { kind: "more"; ids: number[] }
+  | { kind: "launchers" };
 
 const byName = (a: Game, b: Game) => a.name.localeCompare(b.name);
 const ORDER: Record<Exclude<Sort, "recent">, (a: Game, b: Game) => number> = {
@@ -35,12 +45,22 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [query, setQuery] = useState("");
-  const [store, setStore] = useState("");
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [wantTab, setWantTab] = useState(() => savedTab(localStorage.getItem("tab")));
+  // The launchers to show. None means all of them.
+  const [wantStores, setStores] = useState(NO_STORES);
+  const [wantSelected, setSelected] = useState<string[]>([]);
+  const [dragging, setDragging] = useState<"games" | number | null>(null);
+  const [over, setOver] = useState<Over>(null);
+  // Set while a new group is being named: the games that go in it.
+  const [naming, setNaming] = useState<string[] | null>(null);
   const [sort, setSort] = useState<Sort>(() => (localStorage.getItem("gridSort") as Sort) || "name");
   const [names, setNames] = useState(() => localStorage.getItem("showNames") === "1");
   const [cover, setCover] = useState(() => coverSize(localStorage.getItem("coverSize")));
   const [dialog, setDialog] = useState<"add" | "settings" | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; game: Game } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; of: For } | null>(null);
+  // The menu that was open when the mouse was pressed, which closes it.
+  const pressedOn = useRef<For["kind"]>(undefined);
   const [toast, setToast] = useState<Toast | null>(null);
   const [page, setPage] = useState<"library" | "storage">("library");
   const [rotate, setRotate] = useState(() => localStorage.getItem("rotate") !== "0");
@@ -58,7 +78,14 @@ export default function App() {
   const [justStarted, setJustStarted] = useState<string | null>(null);
 
   const fail = useCallback((e: unknown) => setToast({ text: String(e), bad: true }), []);
-  const load = useCallback(() => api.library().then(setGames, fail), [fail]);
+  const loadGroups = useCallback(() => api.groups().then(setGroups, fail), [fail]);
+  const load = useCallback(
+    () => Promise.all([api.library(), api.groups()]).then(([games, groups]) => {
+      setGames(games);
+      setGroups(groups);
+    }, fail),
+    [fail],
+  );
   const closeMenu = useCallback(() => setMenu(null), []);
   const closePage = useCallback(() => setOpenId(null), []);
 
@@ -126,6 +153,12 @@ export default function App() {
         search.current?.focus();
         search.current?.select();
       }
+      if (typing || e.defaultPrevented || document.querySelector("dialog")) return;
+      if (e.key === "Escape") setSelected([]);
+      if (e.ctrlKey && e.key === "z" && toast?.undo) {
+        toast.undo();
+        setToast(null);
+      }
     };
     const noMenu = (e: Event) => {
       if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
@@ -136,7 +169,7 @@ export default function App() {
       removeEventListener("keydown", key);
       removeEventListener("contextmenu", noMenu);
     };
-  }, []);
+  }, [toast]);
 
   const all = games ?? [];
   const playing = status?.playing ?? NOTHING;
@@ -148,15 +181,20 @@ export default function App() {
     for (const g of all) n.set(g.store, (n.get(g.store) ?? 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [all]);
-  // The last game of a launcher can be ignored while it's the chosen filter.
-  const filter = store === FAVORITES || stores.some(([s]) => s === store) ? store : "";
+  // The last game of a launcher can go while it's chosen.
+  const chosen = useMemo(() => wantStores.filter((s) => stores.some(([has]) => has === s)), [wantStores, stores]);
   const favorites = all.filter((g) => g.favorite).length;
+  const tab = openTab(wantTab, groups, all);
+  const members = useMemo(() => inTab(tab, groups, all), [tab, groups, all]);
   const shown = useMemo(() => {
     const q = plain(query);
-    return all
-      .filter((g) => (!filter || (filter === FAVORITES ? g.favorite : g.store === filter)) && plain(g.name).includes(q))
+    return members
+      .filter((g) => (!chosen.length || chosen.includes(g.store)) && plain(g.name).includes(q))
       .sort(sort === "recent" ? byRecent(playing) : ORDER[sort]);
-  }, [all, query, filter, sort, playing]);
+  }, [members, query, chosen, sort, playing]);
+  // Only what can be seen counts as selected.
+  const selected = shown.filter((g) => wantSelected.includes(g.id)).map((g) => g.id);
+  const tabs: GroupTab[] = groups.map((g) => ({ id: g.id, name: g.name, count: inTab(g.id, groups, all).length }));
   const recent = useMemo(() => shelf(all, playing), [all, playing]);
   // A game starting or stopping takes over again.
   const front = playing.map((p) => p.id).join();
@@ -167,7 +205,7 @@ export default function App() {
   const featured = recent.find((g) => g.id === picked) ?? recent[0];
   // Gone from the list means ignored or uninstalled, which also closes its page.
   const opened = all.find((g) => g.id === openId);
-  const browsing = !query && !filter;
+  const browsing = !query && tab === "all";
 
   function play(g: Game) {
     // A double click must not start the game twice.
@@ -249,13 +287,143 @@ export default function App() {
   }
 
   function openMenu(e: MouseEvent<HTMLElement>, g: Game) {
+    // One of several selected games stands for all of them.
+    const ids = selected.includes(g.id) ? selected : [g.id];
+    if (ids !== selected) setSelected([]);
+    menuFor(e, { kind: "games", ids });
+  }
+
+  function menuFor(e: MouseEvent<HTMLElement>, of: For) {
     e.preventDefault();
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
     // The menu key reports no useful position.
     const mouse = e.clientX > 0 && e.button === 2;
-    setMenu({ x: mouse ? e.clientX : r.left + 16, y: mouse ? e.clientY : r.top + 16, game: g });
+    setMenu({ x: mouse ? e.clientX : r.left + 16, y: mouse ? e.clientY : r.top + 16, of });
   }
+
+  /** Below a button. Pressing it again only closes the menu. */
+  function menuUnder(e: MouseEvent<HTMLElement>, of: For) {
+    const r = e.currentTarget.getBoundingClientRect();
+    // `detail` is 0 for the keyboard, which has no press.
+    if (e.detail && pressedOn.current === of.kind) return;
+    setMenu({ x: r.left, y: r.bottom + 6, of });
+  }
+
+  function openTabNow(t: Tab) {
+    setWantTab(t);
+    setSelected([]);
+    localStorage.setItem("tab", String(t));
+  }
+
+  const many = (ids: string[]) => (ids.length === 1 ? all.find((g) => g.id === ids[0])?.name ?? "1 game" : `${ids.length} games`);
+
+  const createGroup = (name: string, ids: string[]) =>
+    api.addGroup(name, ids).then(() => {
+      setSelected([]);
+      return loadGroups();
+    }).then(() => true, (e) => (fail(e), false));
+
+  function dropInGroup(id: number, ids: string[]) {
+    const group = groups.find((g) => g.id === id)!;
+    const text = checked(group, ids) === true ? "is already in" : "added to";
+    api.setInGroup(id, ids, true).then(() => {
+      setSelected([]);
+      setToast({ text: ids.length > 1 && text === "is already in" ? `${many(ids)} are already in ${group.name}` : `${many(ids)} ${text} ${group.name}` });
+      return loadGroups();
+    }).catch(fail);
+  }
+
+  function reorder(order: number[]) {
+    // Shown at once, so the group doesn't jump back for a moment.
+    setGroups((all) => order.flatMap((id) => all.find((g) => g.id === id) ?? []));
+    api.orderGroups(order).catch(fail).then(loadGroups);
+  }
+
+  function deleteGroup(group: Group) {
+    const order = groups.map((g) => g.id);
+    api.deleteGroup(group.id).then(loadGroups).then(() => {
+      setToast({ text: `Deleted ${group.name}. Its games are still in your library.`, undo: () => void api.restoreGroup(group, order).then(loadGroups, fail) });
+      // Its button is gone, so the keyboard goes on from the start of the row.
+      if (document.activeElement === document.body) document.querySelector<HTMLElement>(".groups button")?.focus();
+    }, fail);
+  }
+
+  function dragGame(e: PointerEvent, g: Game) {
+    const ids = selected.includes(g.id) ? selected : [g.id];
+    drag(e, many(ids), {
+      start: () => setDragging("games"),
+      over: setOver,
+      end: (o) => {
+        setDragging(null);
+        setOver(null);
+        if (o?.drop === "new") setNaming(ids);
+        if (o?.drop.startsWith("group:")) dropInGroup(Number(o.drop.slice(6)), ids);
+      },
+    });
+  }
+
+  function dragGroup(e: PointerEvent, g: GroupTab) {
+    drag(e, g.name, {
+      start: () => setDragging(g.id),
+      over: setOver,
+      end: (o) => {
+        setDragging(null);
+        setOver(null);
+        if (o?.drop.startsWith("group:")) reorder(moved(groups.map((x) => x.id), g.id, Number(o.drop.slice(6)), o.after));
+      },
+    });
+  }
+
+  function groupChecks(ids: string[]): MenuItem[] {
+    return [
+      ...groups.map((g) => ({
+        label: g.name,
+        checked: checked(g, ids),
+        run: () => void api.setInGroup(g.id, ids, checked(g, ids) !== true).then(loadGroups, fail),
+      })),
+      { label: "New group...", ask: { save: (name) => createGroup(name, ids) } },
+    ];
+  }
+
+  /** Null once what it was for is gone. */
+  function menuItems(of: For): [title: string, items: MenuItem[]] | null {
+    if (of.kind === "groups") return ["Add to group", groupChecks(of.ids)];
+    if (of.kind === "games") {
+      const add = { label: "Add to group", items: groupChecks(of.ids) };
+      if (of.ids.length > 1) return [many(of.ids), [add, { label: "Clear selection", run: () => setSelected([]) }]];
+      const g = all.find((g) => g.id === of.ids[0]);
+      // Already open, so there is nothing to start.
+      const start = g && !stateOf(g) ? [{ label: playLabel(g, undefined), run: () => play(g) }] : [];
+      return g ? [g.name, [...start, add, ...actionsFor(g)]] : null;
+    }
+    if (of.kind === "launchers") {
+      return ["Launchers", stores.map(([s, n]) => ({
+        label: s,
+        note: n,
+        checked: chosen.includes(s),
+        run: () => setStores(chosen.includes(s) ? chosen.filter((c) => c !== s) : [...chosen, s]),
+      }))];
+    }
+    if (of.kind === "more") {
+      return ["More groups", tabs.filter((g) => of.ids.includes(g.id)).map((g) => ({
+        label: g.name,
+        note: g.count || undefined,
+        run: () => openTabNow(g.id),
+        context: (e) => menuFor(e, { kind: "group", id: g.id }),
+      }))];
+    }
+    const i = groups.findIndex((g) => g.id === of.id);
+    if (i < 0) return null;
+    const [group, order] = [groups[i], groups.map((g) => g.id)];
+    return [group.name, [
+      { label: "Rename", ask: { value: group.name, save: (name) => api.renameGroup(group.id, name).then(loadGroups).then(() => true, (e) => (fail(e), false)) } },
+      ...(i > 0 ? [{ label: "Move left", run: () => reorder(moved(order, group.id, order[i - 1], false)) }] : []),
+      ...(i < groups.length - 1 ? [{ label: "Move right", run: () => reorder(moved(order, group.id, order[i + 1], true)) }] : []),
+      { label: "Delete", run: () => deleteGroup(group) },
+    ]];
+  }
+  const menuNow = menu && menuItems(menu.of);
 
   return (
     <>
@@ -315,7 +483,7 @@ export default function App() {
             startingId={justStarted}
             rotate={rotate && !noMotion}
             stopped={stopped !== false}
-            busy={!!(menu || dialog || choosing || coverFor || opened)}
+            busy={!!(menu || dragging !== null || dialog || choosing || coverFor || opened)}
             onNext={setPicked}
             onFeature={(g) => {
               setPicked(g.id);
@@ -331,13 +499,34 @@ export default function App() {
         )}
 
         <section>
-          <div className="bar">
-            <div className="stores" role="group" aria-label="Launcher">
-              <button aria-pressed={!filter} onClick={() => setStore("")}>All <i>{all.length}</i></button>
-              <button aria-pressed={filter === FAVORITES} onClick={() => setStore(FAVORITES)}>Favorites <i>{favorites}</i></button>
-              {stores.map(([s, n]) => (
-                <button key={s} aria-pressed={filter === s} onClick={() => setStore(s)}>{s} <i>{n}</i></button>
-              ))}
+          <div className="bar" onPointerDownCapture={() => (pressedOn.current = menu?.of.kind)}>
+            <Groups
+              tab={tab}
+              all={all.length}
+              favorites={favorites}
+              groups={tabs}
+              dragging={dragging}
+              over={over}
+              naming={naming !== null}
+              onTab={openTabNow}
+              onMenu={(e, id) => menuFor(e, { kind: "group", id })}
+              onMore={(e, hidden) => menuUnder(e, { kind: "more", ids: hidden.map((g) => g.id) })}
+              onDrag={dragGroup}
+              onNaming={(on) => setNaming(on ? [] : null)}
+              onCreate={(name) => createGroup(name, naming ?? [])}
+            />
+            <div className="filter">
+              {chosen.length > 0 && <button className="icon" aria-label="Clear the launcher filter" title="Clear filter" onClick={() => setStores(NO_STORES)}><Close /></button>}
+              <button
+                className={chosen.length ? "icon on" : "icon"}
+                aria-label={chosen.length ? `Filter by launcher, showing ${chosen.join(", ")}` : "Filter by launcher"}
+                title={chosen.length ? `Showing ${chosen.join(", ")}` : "Filter by launcher"}
+                aria-haspopup="menu"
+                aria-expanded={menu?.of.kind === "launchers"}
+                onClick={(e) => menuUnder(e, { kind: "launchers" })}
+              >
+                <Funnel />
+              </button>
             </div>
             <label className="sort">
               Sort by
@@ -360,19 +549,27 @@ export default function App() {
                 named={names}
                 bySize={sort === "size"}
                 state={stateOf(g)}
-                onOpen={() => setOpenId(g.id)}
+                selected={selected.includes(g.id)}
+                onOpen={() => {
+                  setSelected([]);
+                  setOpenId(g.id);
+                }}
                 onPlay={() => play(g)}
                 onMenu={(e) => openMenu(e, g)}
+                onSelect={() => setSelected(selected.includes(g.id) ? selected.filter((id) => id !== g.id) : [...selected, g.id])}
+                onDrag={(e) => dragGame(e, g)}
               />
             ))}
           </div>
-          {games && shown.length === 0 && (
+          {games && shown.length === 0 && (typeof tab === "number" && !members.length ? <p className="empty">Drag games here</p> : (
             <div className="empty">
               <img src={pug} alt="" />
-              <p>{filter === FAVORITES && !favorites ? "No favorites yet. Right-click a cover to add one." : all.length ? `Nothing here matches "${query}"` : "No games found yet"}</p>
-              {filter !== FAVORITES && <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>}
+              <p>{query ? `Nothing here matches "${query}"` : chosen.length ? `Nothing here from ${chosen.join(" or ")}` : "No games found yet"}</p>
+              {chosen.length > 0
+                ? <button className="quiet" onClick={() => setStores(NO_STORES)}>Clear filter</button>
+                : <button className="quiet" onClick={() => setDialog("add")}>Add a game</button>}
             </div>
-          )}
+          ))}
         </section>
       </main>
       {opened && (
@@ -383,18 +580,23 @@ export default function App() {
           onFolder={() => void chooseFolder(opened.id, opened.name).catch(fail)}
           state={stateOf(opened)}
           since={now.find((l) => l.game.id === opened.id)?.since}
-          actions={actionsFor(opened)}
+          actions={[
+            {
+              label: "Add to group",
+              run: () => {
+                const r = document.activeElement!.getBoundingClientRect();
+                setMenu({ x: r.left, y: r.bottom + 6, of: { kind: "groups", ids: [opened.id] } });
+              },
+            },
+            ...actionsFor(opened),
+          ]}
           onPlay={() => play(opened)}
           onClose={closePage}
           onError={fail}
         />
       )}
 
-      {menu && <Menu x={menu.x} y={menu.y} title={menu.game.name} items={[
-        // Already open, so there is nothing to start.
-        ...(stateOf(menu.game) ? [] : [{ label: playLabel(menu.game, undefined), run: () => play(menu.game) }]),
-        ...actionsFor(menu.game),
-      ]} onClose={closeMenu} />}
+      {menu && menuNow && <Menu key={JSON.stringify(menu.of)} x={menu.x} y={menu.y} title={menuNow[0]} items={menuNow[1]} onClose={closeMenu} />}
       {dialog === "add" && (
         <AddGame
           onClose={() => setDialog(null)}

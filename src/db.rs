@@ -35,6 +35,15 @@ pub struct RobloxPlayed {
     pub last_played: i64,
 }
 
+/// A group of games the player made.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Group {
+    pub id: i64,
+    pub name: String,
+    /// Every game in it, also those that are ignored or not installed right now.
+    pub games: Vec<String>,
+}
+
 /// One game as shown in the library.
 pub struct Entry {
     pub game: Game,
@@ -299,6 +308,12 @@ impl Db {
              CREATE TABLE IF NOT EXISTS game_folders(game_id TEXT PRIMARY KEY REFERENCES games(id), path TEXT NOT NULL);
              -- Pictures found automatically. A custom cover goes before these.
              CREATE TABLE IF NOT EXISTS favorites(game_id TEXT PRIMARY KEY REFERENCES games(id));
+             -- Ids are never used again, so a remembered tab can't open another group.
+             CREATE TABLE IF NOT EXISTS game_groups(
+               id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, place INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS group_games(
+               group_id INTEGER NOT NULL REFERENCES game_groups(id) ON DELETE CASCADE,
+               game_id TEXT NOT NULL REFERENCES games(id), PRIMARY KEY(group_id, game_id));
              CREATE TABLE IF NOT EXISTS heroes(
                game_id TEXT PRIMARY KEY REFERENCES games(id), art TEXT, logo TEXT, checked INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE IF NOT EXISTS art(
@@ -421,6 +436,61 @@ impl Db {
     pub fn set_favorite(&self, id: &str, on: bool) -> Result<()> {
         self.0.execute(if on { "INSERT OR IGNORE INTO favorites VALUES(?1)" } else { "DELETE FROM favorites WHERE game_id = ?1" }, [id])?;
         Ok(())
+    }
+
+    /// The player's groups, in their order.
+    pub fn groups(&self) -> Result<Vec<Group>> {
+        let mut q = self.0.prepare("SELECT id, name FROM game_groups ORDER BY place, id")?;
+        let r = q.query_map([], |r| Ok(Group { id: r.get(0)?, name: r.get(1)?, games: vec![] }))?;
+        let mut all = r.collect::<Result<Vec<_>>>()?;
+        let mut q = self.0.prepare("SELECT game_id FROM group_games WHERE group_id = ?1 ORDER BY rowid")?;
+        for g in &mut all {
+            g.games = q.query_map([g.id], |r| r.get(0))?.collect::<Result<_>>()?;
+        }
+        Ok(all)
+    }
+
+    /// Makes a group, last in the row, with these games in it. Returns its id.
+    pub fn add_group(&mut self, name: &str, games: &[String]) -> Result<i64> {
+        let tx = self.0.transaction()?;
+        tx.execute("INSERT INTO game_groups(name, place) SELECT ?1, COALESCE(MAX(place), -1) + 1 FROM game_groups", [name])?;
+        let id = tx.last_insert_rowid();
+        put_in_group(&tx, id, games, true)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn rename_group(&self, id: i64, name: &str) -> Result<()> {
+        self.0.execute("UPDATE game_groups SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// Only the group goes. Its games stay in the library.
+    pub fn delete_group(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM game_groups WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Brings a deleted group back as it was. `order` is the row it belongs in.
+    pub fn restore_group(&mut self, g: &Group, order: &[i64]) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("INSERT OR IGNORE INTO game_groups(id, name, place) VALUES(?1, ?2, 0)", params![g.id, g.name])?;
+        put_in_group(&tx, g.id, &g.games, true)?;
+        place_groups(&tx, order)?;
+        tx.commit()
+    }
+
+    /// Adds games to a group, or takes them out.
+    pub fn set_in_group(&mut self, id: i64, games: &[String], on: bool) -> Result<()> {
+        let tx = self.0.transaction()?;
+        put_in_group(&tx, id, games, on)?;
+        tx.commit()
+    }
+
+    pub fn order_groups(&mut self, order: &[i64]) -> Result<()> {
+        let tx = self.0.transaction()?;
+        place_groups(&tx, order)?;
+        tx.commit()
     }
 
     pub fn heroes(&self) -> Result<HashMap<String, Hero>> {
@@ -555,6 +625,44 @@ impl Db {
         let r = q.query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?;
         r.collect()
     }
+}
+
+fn put_in_group(c: &Connection, id: i64, games: &[String], on: bool) -> Result<()> {
+    let mut q = c.prepare(if on {
+        "INSERT OR IGNORE INTO group_games VALUES(?1, ?2)"
+    } else {
+        "DELETE FROM group_games WHERE group_id = ?1 AND game_id = ?2"
+    })?;
+    for g in games {
+        q.execute(params![id, g])?;
+    }
+    Ok(())
+}
+
+/// Groups that aren't listed, such as one made a moment ago, go last.
+fn place_groups(c: &Connection, order: &[i64]) -> Result<()> {
+    c.execute("UPDATE game_groups SET place = place + ?1", [order.len() as i64])?;
+    for (i, id) in order.iter().enumerate() {
+        c.execute("UPDATE game_groups SET place = ?2 WHERE id = ?1", params![id, i as i64])?;
+    }
+    Ok(())
+}
+
+/// A group's name without spaces around it. An error says what is wrong with it.
+/// `id` is the group being renamed, which may keep its own name.
+pub fn group_name(name: &str, groups: &[Group], id: Option<i64>) -> std::result::Result<String, String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err("Give the group a name".into());
+    }
+    if name.chars().count() > 40 {
+        return Err("That name is too long. Use 40 characters or fewer.".into());
+    }
+    let same = |other: &str| other.to_lowercase() == name.to_lowercase();
+    if same("All") || same("Favorites") || groups.iter().any(|g| Some(g.id) != id && same(&g.name)) {
+        return Err(format!("There is already a group called {name}"));
+    }
+    Ok(name)
 }
 
 /// Seconds of a stretch of time that fall on each local day.
