@@ -196,9 +196,9 @@ dd { margin: 2px 0 0; font: 650 22px var(--display); letter-spacing: -.02em; }
 
 .inside { max-width: 1080px; margin: 48px auto 0; }
 .inside > p { margin-top: 4px; }
-.inside ul { list-style: none; padding: 0; margin-top: 14px; }
-.inside li { display: flex; align-items: center; gap: 18px; min-height: 64px; padding: 8px 0; border-top: 1px solid var(--line); }
-.inside li b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inside ul:not(.items) { list-style: none; padding: 0; margin-top: 14px; }
+.inside ul:not(.items) li { display: flex; align-items: center; gap: 18px; min-height: 64px; padding: 8px 0; border-top: 1px solid var(--line); }
+.inside ul:not(.items) li b { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .square { flex: none; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--line); }
 .square img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hours { min-width: 110px; text-align: right; font: 650 17px var(--display); }
@@ -238,6 +238,20 @@ dd { margin: 2px 0 0; font: 650 22px var(--display); letter-spacing: -.02em; }
 .size { text-align: right; font: 650 17px var(--display); }
 .size small { display: block; font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; font-weight: 400; }
 dd .link { font: inherit; }
+
+.news { max-width: 1080px; margin: 0 auto; }
+.news-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; color: var(--dim); }
+.news-bar select { max-width: 260px; margin: 0; color: var(--text); }
+.news-bar p { margin-left: auto; text-align: right; }
+.failed { margin: 10px 0; color: var(--gold); }
+.items { list-style: none; padding: 0; margin: 0 -12px; }
+.items button { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 18px; width: 100%; padding: 12px; border-radius: 10px; }
+.items.one button { grid-template-columns: minmax(0, 1fr); }
+.items button:hover { background: var(--raised); }
+.items b { display: block; font-size: 15px; font-weight: 600; overflow-wrap: break-word; }
+.items b .dot { position: static; display: inline-block; width: 8px; height: 8px; margin-left: 8px; vertical-align: middle; box-shadow: none; }
+.items p { margin-top: 4px; max-width: 90ch; color: var(--dim); overflow-wrap: anywhere; }
+.dot { position: absolute; top: 9px; right: 9px; width: 11px; height: 11px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px #12100fb0; }
 
 .menu { position: fixed; z-index: 5; width: 218px; max-height: min(460px, calc(100vh - 16px)); overflow-y: auto; scrollbar-width: thin; padding: 6px; border-radius: 10px; background: #26211e; border: 1px solid var(--line); box-shadow: 0 14px 40px #000a; }
 .menu p { padding: 5px 10px 7px; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

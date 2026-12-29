@@ -10,6 +10,8 @@ import { GamePage } from "./GamePage";
 import { Groups, type GroupTab } from "./GroupRow";
 import { checked, inTab, moved, openTab, savedTab, type Group, type Tab } from "./groups";
 import { Hero } from "./Hero";
+import { afterSeeing, unreadPatches, type News } from "./news";
+import { NewsPage } from "./NewsPage";
 import { Close, Funnel, Plus, Search, Sliders } from "./Icons";
 import { Loading } from "./Loading";
 import { byRecent, live, playLabel, shelf, type State } from "./now";
@@ -22,6 +24,7 @@ import pug from "../../logo/pugplay-pug-small.svg";
 type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
 const SORTS: [Sort, string][] = [["name", "Name"], ["recent", "Recent"], ["played", "Most played"], ["size", "Size"]];
+const PAGES = { library: "Library", news: "News", storage: "Storage" };
 const NOTHING: Running[] = [];
 const NO_STORES: string[] = [];
 /** What a menu is for. */
@@ -62,7 +65,8 @@ export default function App() {
   // The menu that was open when the mouse was pressed, which closes it.
   const pressedOn = useRef<For["kind"]>(undefined);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [page, setPage] = useState<"library" | "storage">("library");
+  const [page, setPage] = useState<"library" | "news" | "storage">("library");
+  const [news, setNews] = useState<News | null>(null);
   const [rotate, setRotate] = useState(() => localStorage.getItem("rotate") !== "0");
   const noMotion = useSyncExternalStore(calm.onChange, calm.now);
   // When a thumbnail was last clicked, while that still holds the rotation.
@@ -118,6 +122,19 @@ export default function App() {
       removeEventListener("focus", load);
     };
   }, [load, fail]);
+
+  useEffect(() => {
+    const get = () => void api.news().then(setNews, fail);
+    get();
+    const off = listen("news", get);
+    return () => void off.then((f) => f());
+  }, [fail]);
+
+  const seen = useCallback((game: string, key: string) => {
+    // At once, so the dot is gone when going back to the library.
+    setNews((n) => n && afterSeeing(n, game, key));
+    api.seeNews(game, key).catch(fail);
+  }, [fail]);
 
   // Now, and after every scan.
   const lastScan = status?.lastScan;
@@ -186,6 +203,7 @@ export default function App() {
   }, [all]);
   // The last game of a launcher can go while it's chosen.
   const chosen = useMemo(() => wantStores.filter((s) => stores.some(([has]) => has === s)), [wantStores, stores]);
+  const unread = useMemo(() => unreadPatches(news), [news]);
   const favorites = all.filter((g) => g.favorite).length;
   const tab = openTab(wantTab, groups, all);
   const members = useMemo(() => inTab(tab, groups, all), [tab, groups, all]);
@@ -434,7 +452,7 @@ export default function App() {
       <header className="top">
         <div className="brand"><img src={pug} alt="" draggable={false} /><span>PugPlay</span></div>
         <nav>
-          {(["library", "storage"] as const).map((p) => (
+          {(["library", "news", "storage"] as const).map((p) => (
             <button
               key={p}
               aria-current={page === p ? "page" : undefined}
@@ -443,7 +461,7 @@ export default function App() {
                 setOpenId(null);
               }}
             >
-              {p === "library" ? "Library" : "Storage"}
+              {PAGES[p]}
             </button>
           ))}
         </nav>
@@ -471,6 +489,11 @@ export default function App() {
         <button className="icon" aria-label="Settings" title="Settings" onClick={() => setDialog("settings")}><Sliders /></button>
       </header>
 
+      {page === "news" && news && (
+        <main inert={!!opened}>
+          <NewsPage news={news} games={all} onSeen={seen} onError={fail} />
+        </main>
+      )}
       {page === "storage" && (
         <main inert={!!opened}>
           <Storage games={all} onOpen={(g) => setOpenId(g.id)} onError={fail} />
@@ -552,6 +575,7 @@ export default function App() {
                 named={names}
                 bySize={sort === "size"}
                 state={stateOf(g)}
+                unread={g.favorite && unread.has(g.id)}
                 selected={selected.includes(g.id)}
                 onOpen={() => {
                   setSelected([]);
@@ -580,7 +604,7 @@ export default function App() {
         <GamePage
           key={opened.id}
           game={opened}
-          back={page === "library" ? "Library" : "Storage"}
+          back={PAGES[page]}
           onFolder={() => void chooseFolder(opened.id, opened.name).catch(fail)}
           state={stateOf(opened)}
           since={now.find((l) => l.game.id === opened.id)?.since}
@@ -594,6 +618,8 @@ export default function App() {
             },
             ...actionsFor(opened),
           ]}
+          news={news}
+          onSeen={seen}
           onPlay={() => play(opened)}
           onClose={closePage}
           onError={fail}

@@ -1,0 +1,35 @@
+{
+ "appnews": {
+  "appid": 570,
+  "newsitems": [
+   {
+    "gid": "1851729137112094",
+    "title": "NEW HERO: BEX & BOGG",
+    "url": "https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1851729137112094",
+    "is_external_url": true,
+    "contents": "[url=https://www.dota2.com/bex][img]{STEAM_CLAN_LOC_IMAGE}/3703047/ab0dd63358e892d3d412a0f9864ad8ce5fb7276b.png[/img][/url]\nHer whole life, everyone's told Bex (junior witch second class) not to summon Bogg Shuggoth (the World Devourer) into our world, even though he always seemed really nice when he whispered to her in the dark to summon him into our world. Well, it turns out Bex was right and everyone else was wron",
+    "feedlabel": "Community Announcements",
+    "date": 1796854132,
+    "feedname": "steam_community_announcements",
+    "feed_type": 1,
+    "appid": 570
+   },
+   {
+    "gid": "1851095567589435",
+    "title": "Dota 2 Update - 12/7/2026",
+    "url": "https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1851095567589435",
+    "is_external_url": true,
+    "contents": "[p]Over the past few days we've made various bug fixes and improvements:[/p]\n\n[b]Midway of Madness[/b]\n[list]\n[*] Games now award Seeing Stones for playing and half a candyworks reroll if Cogliacci is defeated\n[*] Cogs earned now scale by 10% for each difficulty level above Difficulty 1\n[*] Cooldowns are now refreshed after boss rounds\n[*] Fixed the achievement related to dealing 1,000,000 damage in a run and defeati",
+    "feedlabel": "Community Announcements",
+    "date": 1796687563,
+    "feedname": "steam_community_announcements",
+    "feed_type": 1,
+    "appid": 570,
+    "tags": [
+     "patchnotes"
+    ]
+   }
+  ],
+  "count": 2
+ }
+}

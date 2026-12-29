@@ -5,7 +5,7 @@ default-members = ["."]
 
 [package]
 name = "pugplay"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Finds games from every launcher on a Windows PC and tracks playtime across all of them"
 license = "MIT"

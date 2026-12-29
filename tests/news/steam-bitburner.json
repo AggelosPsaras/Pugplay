@@ -1,0 +1,65 @@
+{
+ "appnews": {
+  "appid": 1812820,
+  "newsitems": [
+   {
+    "gid": "1850460852998245",
+    "title": "Version 3.0.2 Release",
+    "url": "https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1850460852998245",
+    "is_external_url": true,
+    "contents": "Thank you to all of the contributors! ## v3.0.2 Release: 30 November 2026 ### BREAKING CHANGES - Rename ns.singularity.exportGameBonus() (#2986) (@catloversg) - Change how ns.dnet.getServerDetails returns depth of lab server; return migration progress in ns.dnet.induceServerMigration (#3034) (@ficocelliguy) ### UI - Show data file names when opening darknet cache files (#2766) (@catloversg) - Improve visual effect of",
+    "feedlabel": "Community Announcements",
+    "date": 1796031185,
+    "feedname": "steam_community_announcements",
+    "feed_type": 1,
+    "appid": 1812820,
+    "tags": [
+     "patchnotes"
+    ]
+   },
+   {
+    "gid": "1832700592795576",
+    "title": "3.0.1 Release",
+    "url": "https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1832700592795576",
+    "is_external_url": true,
+    "contents": "Version 3.0.1 has been released, please report any issues on Github or the #bug-report channel on Discord ## v3.0.1: 17 May 2026 ### BREAKING CHANGES - Change getServer return type; rename getServerAuthDetails and add missing dnet properties (#2746) (@ficocelliguy) ### MISC - Cache reward fixes (#2731) (@ficocelliguy) - Fix typo in darknet authentication response message (#2734) (@catloversg) - Fix: Tutorial links to",
+    "feedlabel": "Community Announcements",
+    "date": 1779001170,
+    "feedname": "steam_community_announcements",
+    "feed_type": 1,
+    "appid": 1812820,
+    "tags": [
+     "patchnotes"
+    ]
+   },
+   {
+    "gid": "1831432155573693",
+    "title": "Linux Launching Issues/Workaround on 3.0.0",
+    "url": "https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1831432155573693",
+    "is_external_url": true,
+    "contents": "We are aware of issues launching the game directly from Steam for some Linux users. By all reports we currently have, launching the game directly from the executable (instead of through Steam) is a workaround for the time being. We are looking into the issue and hope to resolve it soon.",
+    "feedlabel": "Community Announcements",
+    "date": 1777726209,
+    "feedname": "steam_community_announcements",
+    "feed_type": 1,
+    "appid": 1812820,
+    "tags": [
+     "patchnotes"
+    ]
+   },
+   {
+    "gid": "1831432155572984",
+    "title": "Major Update: 3.0.0",
+    "url": "https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1831432155572984",
+    "is_external_url": true,
+    "contents": "After a long development cycle, version 3.0.0 has been released!This version does include many breaking changes, which may require your attention. These breaking changes are listed in the changelog.When loading into 3.0.0 for the first time, you will be prompted to save a backup of your pre-3.0.0 savegame. Please keep this savegame in case you need to revert to the previous version. Under Properties -> Game Versions ",
+    "feedlabel": "Community Announcements",
+    "date": 1777691658,
+    "feedname": "steam_community_announcements",
+    "feed_type": 1,
+    "appid": 1812820
+   }
+  ],
+  "count": 4
+ }
+}

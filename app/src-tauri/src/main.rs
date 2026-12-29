@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod news;
 mod presence;
 mod sizes;
 mod tracking;
@@ -89,6 +90,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Store { db: Mutex::new(db), covers, finding: Mutex::new(()) });
     visible::start(app.handle().clone());
     app.manage(sizes::Sizes::start(app.handle().clone(), file.clone()));
+    app.manage(news::News::start(app.handle().clone(), file.clone()));
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
 
     // Autostart used to run the command-line tracker.
@@ -164,6 +166,11 @@ fn main() {
             commands::set_autostart,
             commands::welcome,
             commands::welcomed,
+            news::news,
+            news::refresh_news,
+            news::want_news,
+            news::see_news,
+            news::open_news,
             presence::discord_roblox,
             presence::set_discord_roblox,
             sizes::refresh_size,

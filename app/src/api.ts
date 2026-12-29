@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Folders } from "./drives";
 import type { Group } from "./groups";
+import type { News } from "./news";
 
 export type Game = {
   id: string;
@@ -54,6 +55,12 @@ export const api = {
   setCover: (id: string, file: string) => invoke<void>("set_cover", { id, file }),
   clearCover: (id: string) => invoke<void>("clear_cover", { id }),
   setFavorite: (id: string, on: boolean) => invoke<void>("set_favorite", { id, on }),
+  news: () => invoke<News>("news"),
+  /** Runs in the background; "news" tells when something changed. */
+  refreshNews: () => invoke<void>("refresh_news"),
+  wantNews: (id: string) => invoke<void>("want_news", { id }),
+  seeNews: (game: string, key: string) => invoke<void>("see_news", { game, key }),
+  openNews: (game: string, key: string) => invoke<void>("open_news", { game, key }),
   groups: () => invoke<Group[]>("groups"),
   addGroup: (name: string, games: string[]) => invoke<number>("add_group", { name, games }),
   renameGroup: (id: number, name: string) => invoke<void>("rename_group", { id, name }),

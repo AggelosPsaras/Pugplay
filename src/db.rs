@@ -1,5 +1,6 @@
 use crate::minecraft;
 use crate::model::{Detect, Game};
+use crate::news::{Check, Item};
 use crate::size::Count;
 use crate::tracker::Event;
 use chrono::{Local, TimeZone};
@@ -316,6 +317,13 @@ impl Db {
                game_id TEXT NOT NULL REFERENCES games(id), PRIMARY KEY(group_id, game_id));
              CREATE TABLE IF NOT EXISTS heroes(
                game_id TEXT PRIMARY KEY REFERENCES games(id), art TEXT, logo TEXT, checked INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS news(
+               game_id TEXT NOT NULL REFERENCES games(id), key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+               date INTEGER NOT NULL, source TEXT NOT NULL, excerpt TEXT NOT NULL, patch INTEGER NOT NULL,
+               seen INTEGER NOT NULL, PRIMARY KEY(game_id, key));
+             -- When each game's news was looked for, and whether that worked.
+             CREATE TABLE IF NOT EXISTS news_checks(
+               game_id TEXT PRIMARY KEY REFERENCES games(id), ok INTEGER NOT NULL, next INTEGER NOT NULL, error TEXT);
              CREATE TABLE IF NOT EXISTS art(
                game_id TEXT PRIMARY KEY REFERENCES games(id), cover TEXT, banner TEXT, checked INTEGER NOT NULL);",
         )?;
@@ -401,8 +409,7 @@ impl Db {
         }
         let mut art = self.art()?;
         let mut heroes = self.heroes()?;
-        let mut q = self.0.prepare("SELECT game_id FROM favorites")?;
-        let favorites = q.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<HashSet<_>>>()?;
+        let favorites = self.favorites()?;
         Ok(self
             .games()?
             .into_iter()
@@ -435,6 +442,76 @@ impl Db {
 
     pub fn set_favorite(&self, id: &str, on: bool) -> Result<()> {
         self.0.execute(if on { "INSERT OR IGNORE INTO favorites VALUES(?1)" } else { "DELETE FROM favorites WHERE game_id = ?1" }, [id])?;
+        Ok(())
+    }
+
+    pub fn favorites(&self) -> Result<HashSet<String>> {
+        let mut q = self.0.prepare("SELECT game_id FROM favorites")?;
+        let r = q.query_map([], |r| r.get(0))?;
+        r.collect()
+    }
+
+    /// Replaces a game's news. What was seen stays seen, and so does
+    /// everything that was already out the first time.
+    pub fn save_news(&self, id: &str, items: &[Item], now: i64) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        let first = !tx.prepare("SELECT 1 FROM news_checks WHERE game_id = ?1 AND ok > 0")?.exists([id])?;
+        let seen = {
+            let mut q = tx.prepare("SELECT key FROM news WHERE game_id = ?1 AND seen = 1")?;
+            let r = q.query_map([id], |r| r.get::<_, String>(0))?;
+            r.collect::<Result<HashSet<_>>>()?
+        };
+        // An empty answer is no reason to forget the old news.
+        if !items.is_empty() {
+            tx.execute("DELETE FROM news WHERE game_id = ?1", [id])?;
+        }
+        for i in items {
+            tx.execute(
+                "INSERT OR IGNORE INTO news VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![id, i.key, i.title, i.url, i.date.min(now), i.source, i.excerpt, i.patch, first || seen.contains(&i.key)],
+            )?;
+        }
+        tx.execute("INSERT OR REPLACE INTO news_checks VALUES(?1, ?2, ?3, NULL)", params![id, now, now + crate::news::EVERY])?;
+        tx.commit()
+    }
+
+    /// Keeps the news there is, and when it was last updated.
+    pub fn news_failed(&self, id: &str, error: &str, next: i64) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO news_checks VALUES(?1, 0, ?2, ?3) ON CONFLICT DO UPDATE SET next = ?2, error = ?3",
+            params![id, next, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn news_checks(&self) -> Result<HashMap<String, Check>> {
+        let mut q = self.0.prepare("SELECT game_id, ok, next, error FROM news_checks")?;
+        let r = q.query_map([], |r| Ok((r.get(0)?, Check { ok: r.get(1)?, next: r.get(2)?, error: r.get(3)? })))?;
+        r.collect()
+    }
+
+    /// All saved news with its game and whether it was seen, newest first.
+    pub fn news(&self) -> Result<Vec<(String, Item, bool)>> {
+        let mut q = self.0.prepare(
+            "SELECT game_id, key, title, url, date, source, excerpt, patch, seen FROM news ORDER BY date DESC, game_id, key",
+        )?;
+        let r = q.query_map([], |r| {
+            let item = Item {
+                key: r.get(1)?, title: r.get(2)?, url: r.get(3)?, date: r.get(4)?,
+                source: r.get(5)?, excerpt: r.get(6)?, patch: r.get(7)?,
+            };
+            Ok((r.get(0)?, item, r.get(8)?))
+        })?;
+        r.collect()
+    }
+
+    /// Whoever saw a patch is up to date, so everything older of that game counts as seen too.
+    pub fn see_news(&self, id: &str, key: &str) -> Result<()> {
+        self.0.execute(
+            "UPDATE news SET seen = 1 WHERE game_id = ?1 AND (key = ?2 OR date <=
+               (SELECT date FROM news WHERE game_id = ?1 AND key = ?2 AND patch = 1))",
+            [id, key],
+        )?;
         Ok(())
     }
 

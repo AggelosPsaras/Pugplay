@@ -48,7 +48,7 @@ impl Sizes {
     }
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -61,7 +61,7 @@ pub fn places(db: &Db) -> Places {
     }
 }
 
-fn game_running(games: &[Game]) -> bool {
+pub fn game_running(games: &[Game]) -> bool {
     win::processes().iter().any(|p| runner::open_game(p, games).is_some())
 }
 

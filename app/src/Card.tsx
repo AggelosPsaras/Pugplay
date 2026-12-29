@@ -4,11 +4,13 @@ import { Check, Play } from "./Icons";
 import { playLabel, type State } from "./now";
 
 /** A cover. Its details and Play button appear on hover or keyboard focus. Ctrl+click or Ctrl+Space selects it. */
-export function Card({ game: g, named, bySize, state, selected, onOpen, onPlay, onMenu, onSelect, onDrag }: {
+export function Card({ game: g, named, bySize, state, unread, selected, onOpen, onPlay, onMenu, onSelect, onDrag }: {
   game: Game;
   named: boolean;
   bySize: boolean;
   state: State;
+  /** There is a patch the player hasn't seen. */
+  unread: boolean;
   selected: boolean;
   onOpen: () => void;
   onPlay: () => void;
@@ -33,13 +35,14 @@ export function Card({ game: g, named, bySize, state, selected, onOpen, onPlay, 
           onSelect();
         }}
       >
-        <button className="face" aria-label={g.name} aria-pressed={selected || undefined} onClick={onOpen} onPointerDown={onDrag}>
+        <button className="face" aria-label={unread ? `${g.name}, new patch` : g.name} aria-pressed={selected || undefined} onClick={onOpen} onPointerDown={onDrag}>
           {g.cover ? (
             <img src={coverUrl(g.cover)} alt="" loading="lazy" decoding="async" draggable={false} />
           ) : (
             <span className={g.name.length > 26 ? "name long" : "name"}>{g.name}</span>
           )}
           {state && <span className={`now ${state}`}>{state === "running" ? "Running" : "Client open"}</span>}
+          {unread && !selected && <span className="dot" title="New patch" />}
           {selected && <span className="tick"><Check /></span>}
         </button>
         <div className="over">

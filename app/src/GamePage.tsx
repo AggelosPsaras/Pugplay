@@ -2,18 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import { ago, bytes, coverUrl, duration, isMinecraft, isRoblox, type Game } from "./api";
 import { Back, Play } from "./Icons";
 import type { MenuItem } from "./Menu";
+import type { News } from "./news";
+import { GameNews } from "./NewsPage";
 import { playLabel, type State } from "./now";
 import { RobloxGames } from "./RobloxGames";
 import { Timer } from "./Timer";
 
 /** One game's page. Nothing starts until Play is pressed. */
-export function GamePage({ game: g, back, state, since, actions, onPlay, onFolder, onClose, onError }: {
+export function GamePage({ game: g, back, state, since, actions, news, onSeen, onPlay, onFolder, onClose, onError }: {
   game: Game;
   back: string;
   /** Set when it is open already, so starting it again is blocked. */
   state: State;
   since?: number;
   actions: MenuItem[];
+  news: News | null;
+  onSeen: (game: string, key: string) => void;
   onPlay: () => void;
   onFolder: () => void;
   onClose: () => void;
@@ -94,6 +98,7 @@ export function GamePage({ game: g, back, state, since, actions, onPlay, onFolde
           </div>
         </div>
       </div>
+      {news && <GameNews news={news} game={g} onSeen={onSeen} onError={onError} />}
       {isRoblox(g) && <RobloxGames roblox={g} onError={onError} />}
     </div>
   );

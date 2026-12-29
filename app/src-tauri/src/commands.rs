@@ -1,5 +1,6 @@
 //! What the interface can ask for. `async` keeps slow calls off the window's thread.
 
+use crate::news::News;
 use crate::sizes::{self, Sizes};
 use crate::tracking::Tracking;
 use crate::Store;
@@ -169,9 +170,11 @@ pub fn play(s: State<Store>, id: String) -> Res<Played> {
 }
 
 #[tauri::command(async)]
-pub fn set_favorite(s: State<Store>, id: String, on: bool) -> Res<()> {
+pub fn set_favorite(s: State<Store>, n: State<News>, id: String, on: bool) -> Res<()> {
     let g = game(&s, &id)?;
-    s.db().set_favorite(&g.id, on).map_err(text)
+    s.db().set_favorite(&g.id, on).map_err(text)?;
+    n.wake();
+    Ok(())
 }
 
 #[tauri::command(async)]

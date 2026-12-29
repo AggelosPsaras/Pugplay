@@ -24,6 +24,7 @@ It has a desktop app and a command-line version that share the same data.
 - Your own groups of games, filled by dragging covers onto them
 - Favorites, search, sorting, a launcher filter and adjustable cover size
 - Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
+- A News page with the latest patch notes and news for your favorite Steam and Riot games, and a dot on a cover when there is a new patch
 - A Storage page with the space each game uses, its folder and the free space on each drive. Click a drive to see only its games
 
 ## Supported launchers
@@ -42,7 +43,7 @@ PugPlay looks for installed games when it starts, when you open its window and a
 
 PugPlay is developed and tested on Windows 11, 64-bit. It was tested on a second Windows PC as well.
 
-1. Download `PugPlay_0.1.0_x64-setup.exe` from the [releases page](https://github.com/AggelosPsaras/Pugplay/releases), under Assets, and open it. It isn't signed, so Windows may say that it protected your PC. If you trust it, choose **More info**, then **Run anyway**.
+1. Download the newest installer, whose name ends in `_x64-setup.exe`, from the [releases page](https://github.com/AggelosPsaras/Pugplay/releases), under Assets, and open it. It isn't signed, so Windows may say that it protected your PC. If you trust it, choose **More info**, then **Run anyway**.
 2. Follow the steps. PugPlay is installed for you only, in `%LOCALAPPDATA%\Programs\PugPlay`, and needs no administrator rights. If WebView2, which is part of Windows 11, is missing, it is downloaded from Microsoft.
 3. On the last page, choose whether you want a desktop shortcut. PugPlay is always in the Start menu.
 4. The first time, PugPlay explains itself, asks whether to start with Windows and shows how to get a key for missing covers. You can skip that.
@@ -50,7 +51,7 @@ PugPlay is developed and tested on Windows 11, 64-bit. It was tested on a second
 To check that your download is complete and unchanged, compare its SHA-256 with the one on the releases page:
 
 ```powershell
-Get-FileHash .\PugPlay_0.1.0_x64-setup.exe
+Get-FileHash .\PugPlay_*_x64-setup.exe
 ```
 
 **New version:** open the newer installer. It closes PugPlay, which saves the current session, and keeps your playtime, settings and covers.
@@ -109,6 +110,8 @@ Open PugPlay from the Start menu. Click a game to open its page, or right-click 
 
 To make a group, click the + above the covers and type a name. Then drag covers onto it, or use Add to group in a game's right-click menu. A game can be in several groups. Hold Ctrl and click to select several games at once, or press Ctrl+Space on the keyboard. Right-click a group to rename, move or delete it, or drag it to another place. Deleting a group never removes its games, and can be undone. The funnel beside Sort by shows only the launchers you choose.
 
+The News page shows patch notes and news for your favorite Steam and Riot games, newest first, for all of them or one, and only patches if you like. Click an item to open it in your browser. A game's own page has its latest few items. A dot on a favorite's cover means there is a patch you haven't seen, and goes away once you have. Riot games have patch notes only. For Steam games, PugPlay goes by the developer's label and the title, so it can sometimes mistake what is a patch.
+
 To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings, which lists the steps. PugPlay also offers this the first time you open it. PugPlay never replaces a cover you chose yourself.
 
 ### Command line
@@ -152,6 +155,7 @@ Some games have their own rules:
 - Measuring disk space only lists files and their sizes. It never changes or deletes game files.
 - While Roblox is open, PugPlay reads new lines of Roblox's own log to see which game you join or leave. It saves the game's public ID, name and icon, how long you played it and when you last did. Server IDs, IP addresses, private server details and the log itself are never shown, saved or sent. If you ignore Roblox and leave the Discord setting off, its log is not read.
 - PugPlay itself goes online only for these things:
+  - **News** for your favorite games, and for a game whose page you open. Steam is sent the game's public app ID, and Riot's websites are asked for their public patch notes page. No account, cookie, playtime or library is sent. This happens at most every four hours per game, or when you press Refresh, and never while a game is running. The latest items are saved on your PC, as the source provides them and without any guarantee. Clicking one opens it in your browser.
   - **Cover art**, if you add a SteamGridDB key. It then sends SteamGridDB your key and the name or Steam app ID of the games it looks up. The key is stored in Windows Credential Manager.
   - **Names and icons of Roblox games** you play. Roblox is sent the game's public ID, without your account or any cookie, and the icon is downloaded from Roblox's image server. This happens about once a week per game, or sooner if something was missing, and is the only time PugPlay goes online by itself while a game is running.
   - **Show my Roblox game on Discord**, which is off unless you turn it on in Settings. Discord, through its app on your PC, is sent the game's name, the address of its icon, the text "Roblox via PugPlay" and the time you joined. Who can see that depends on your Discord settings. There is no Join button.

@@ -19,10 +19,14 @@ export function ago(unix: number): string {
 
 /** When the last scan ran. `now` is in milliseconds. */
 export function scanText(lastScan: number | null, now: number): string {
-  if (!lastScan) return "Not scanned yet";
-  const m = Math.max(0, Math.floor((now / 1000 - lastScan) / 60));
-  if (m < 1) return "Last scan: just now";
-  if (m < 60) return `Last scan: ${m} min ago`;
-  if (m < 24 * 60) return `Last scan: ${Math.floor(m / 60)} h ago`;
-  return `Last scan: ${ago(lastScan).toLowerCase()}`;
+  return lastScan ? `Last scan: ${since(lastScan, now)}` : "Not scanned yet";
+}
+
+/** "5 min ago", for the middle of a sentence. `now` is in milliseconds. */
+export function since(unix: number, now: number): string {
+  const m = Math.max(0, Math.floor((now / 1000 - unix) / 60));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)} h ago`;
+  return ago(unix).toLowerCase();
 }
