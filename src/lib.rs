@@ -14,6 +14,7 @@ pub mod scan;
 pub mod schedule;
 pub mod size;
 pub mod tracker;
+pub mod update;
 pub mod vdf;
 #[cfg(windows)]
 pub mod win;

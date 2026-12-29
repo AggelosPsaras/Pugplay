@@ -5,6 +5,7 @@ mod news;
 mod presence;
 mod sizes;
 mod tracking;
+mod update;
 mod visible;
 
 use pugplay::{db::Db, win};
@@ -91,6 +92,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     visible::start(app.handle().clone());
     app.manage(sizes::Sizes::start(app.handle().clone(), file.clone()));
     app.manage(news::News::start(app.handle().clone(), file.clone()));
+    update::start(file.clone());
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
 
     // Autostart used to run the command-line tracker.
@@ -179,6 +181,8 @@ fn main() {
             sizes::open_place,
             tracking::rescan,
             tracking::status,
+            update::versions,
+            update::open_releases,
             visible::visible,
         ])
         .build(context)

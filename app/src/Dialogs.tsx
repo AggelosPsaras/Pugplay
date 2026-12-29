@@ -1,14 +1,13 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Game, type Ignored, type Scan } from "./api";
-import { SIZES } from "./cover";
+import { api, type Game } from "./api";
 import { Close } from "./Icons";
-import { scanText } from "./time";
 import pug from "../../logo/pugplay-pug.svg";
 
-function Dialog({ title, wide, keep, onClose, children }: {
+export function Dialog({ title, wide, className, keep, onClose, children }: {
   title: string;
   wide?: boolean;
+  className?: string;
   /** Stays open when clicked outside. */
   keep?: boolean;
   onClose: () => void;
@@ -17,7 +16,7 @@ function Dialog({ title, wide, keep, onClose, children }: {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} className={wide ? "wide-dialog" : undefined} onClose={onClose} onMouseDown={(e) => !keep && e.target === ref.current && ref.current.close()}>
+    <dialog ref={ref} className={wide ? "wide-dialog" : className} onClose={onClose} onMouseDown={(e) => !keep && e.target === ref.current && ref.current.close()}>
       <div className="dialog-body">
         <header>
           <h2>{title}</h2>
@@ -44,7 +43,7 @@ export function Welcome({ onClose, onError }: { onClose: () => void; onError: (e
   if (covers) return (
     <Dialog key="covers" title="Get missing covers" keep onClose={onClose}>
       <CoverKey onError={onError} onSaved={setSaved} />
-      {!saved && <p className="muted">You can also do this later, under Advanced in Settings.</p>}
+      {!saved && <p className="muted">You can also do this later, in Settings.</p>}
       <div className="steps-end">
         <button className="quiet" onClick={() => setCovers(false)}>Back</button>
         <form method="dialog"><button ref={go} className={saved ? "primary" : "quiet"}>{saved ? "Done" : "Skip"}</button></form>
@@ -204,7 +203,7 @@ export function CoverPicker({ game, onClose, onDone }: { game: Game; onClose: ()
     <Dialog title={`Cover for ${game.name}`} wide onClose={onClose}>
       {options === undefined && <p className="muted">Looking for covers</p>}
       {options === null && (
-        <p className="muted">To choose from SteamGridDB, add a key under Advanced in Settings.</p>
+        <p className="muted">To choose from SteamGridDB, add a key in Settings.</p>
       )}
       {options?.length === 0 && !error && <p className="muted">SteamGridDB has no covers for this game.</p>}
       {options && options.length > 0 && (
@@ -228,178 +227,61 @@ export function CoverPicker({ game, onClose, onDone }: { game: Game; onClose: ()
   );
 }
 
-/** The key goes straight to Windows Credential Manager and is never read back here. */
-function CoverKey({ onError, onSaved }: { onError: (e: unknown) => void; onSaved?: (on: boolean) => void }) {
-  const [saved, setSaved] = useState<boolean | null>(null);
+/** Steps to get a SteamGridDB key, and where to paste it. The key goes
+ *  straight to Windows Credential Manager and is never read back here. */
+export function KeyForm({ onError, onSaved }: { onError: (e: unknown) => void; onSaved: () => void }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => void api.hasKey().then(setSaved, onError), []);
-  useEffect(() => { if (saved !== null) onSaved?.(saved); }, [saved]);
 
-  function save(k: string) {
+  function save() {
     setBusy(true);
     setError("");
     api
-      .setKey(k)
+      .setKey(key.trim())
       .then(() => {
-        setSaved(!!k);
-        setKey("");
-        if (k) api.findCovers(false).catch(onError);
+        onSaved();
+        api.findCovers(false).catch(onError);
       })
       .catch((e) => setError(String(e)))
       .finally(() => setBusy(false));
   }
 
   return (
+    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <ol className="steps">
+        <li><button type="button" className="link" onClick={() => void api.openKeyPage()}>Open SteamGridDB</button> and sign in with your Steam account.</li>
+        <li>Go to Preferences, then API, and choose Generate API key.</li>
+        <li>Copy the key and paste it here:</li>
+      </ol>
+      <label htmlFor="key">API key</label>
+      <div className="file">
+        <input id="key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+        <button className="quiet" disabled={busy || !key.trim()}>{busy ? "Checking" : "Save"}</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+/** For the welcome. Settings has rows of its own for the same key. */
+function CoverKey({ onError, onSaved }: { onError: (e: unknown) => void; onSaved: (on: boolean) => void }) {
+  const [saved, setSaved] = useState<boolean | null>(null);
+  useEffect(() => void api.hasKey().then(setSaved, onError), []);
+  useEffect(() => { if (saved !== null) onSaved(saved); }, [saved]);
+  return (
     <>
-      {!onSaved && <h3>Covers from SteamGridDB</h3>}
       <p className="muted">
         SteamGridDB is a free website with covers for games that Steam has none for. PugPlay sends it the names of those games.
       </p>
       {saved ? (
         <div className="row">
           <span>Key saved<small>Kept in Windows Credential Manager</small></span>
-          <button className="quiet" disabled={busy} onClick={() => save("")}>Remove key</button>
+          <button className="quiet" onClick={() => api.setKey("").then(() => setSaved(false), onError)}>Remove key</button>
         </div>
       ) : (
-        <form onSubmit={(e) => { e.preventDefault(); save(key.trim()); }}>
-          <ol className="steps">
-            <li><button type="button" className="link" onClick={() => void api.openKeyPage()}>Open SteamGridDB</button> and sign in with your Steam account.</li>
-            <li>Go to Preferences, then API, and choose Generate API key.</li>
-            <li>Copy the key and paste it here:</li>
-          </ol>
-          <label htmlFor="key">API key</label>
-          <div className="file">
-            <input id="key" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
-            <button className="quiet" disabled={busy || !key.trim()}>{busy ? "Checking" : "Save"}</button>
-          </div>
-          {error && <p className="error" role="alert">{error}</p>}
-        </form>
+        <KeyForm onError={onError} onSaved={() => setSaved(true)} />
       )}
     </>
-  );
-}
-
-export function Settings({ scan, names, onNames, cover, onCover, rotate, noMotion, onRotate, onClose, onChanged, onError }: {
-  scan: Scan | null;
-  names: boolean;
-  onNames: (on: boolean) => void;
-  cover: number;
-  onCover: (size: number) => void;
-  rotate: boolean;
-  noMotion: boolean;
-  onRotate: (on: boolean) => void;
-  onClose: () => void;
-  onChanged: () => void;
-  onError: (e: unknown) => void;
-}) {
-  const [auto, setAuto] = useState<boolean | null>(null);
-  const [discord, setDiscord] = useState<boolean | null>(null);
-  const [ignored, setIgnored] = useState<Ignored[]>([]);
-  const [now, setNow] = useState(Date.now);
-  const load = () => api.ignored().then(setIgnored, onError);
-  useEffect(() => {
-    api.autostart().then(setAuto, onError);
-    api.discordRoblox().then(setDiscord, onError);
-    load();
-  }, []);
-  // Keeps "min ago" right while this stays open.
-  useEffect(() => {
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, [scan?.lastScan]);
-
-  return (
-    <Dialog title="Settings" onClose={onClose}>
-      <label className="row">
-        <span>
-          Start with Windows
-          <small>Tracks from the tray, without opening this window</small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          disabled={auto === null}
-          checked={auto ?? false}
-          onChange={(e) => {
-            const on = e.target.checked;
-            api.setAutostart(on).then(() => setAuto(on), onError);
-          }}
-        />
-      </label>
-      <label className="row">
-        <span>
-          Show names
-          <small>Under each cover in the library</small>
-        </span>
-        <input type="checkbox" role="switch" checked={names} onChange={(e) => onNames(e.target.checked)} />
-      </label>
-      <div className="row">
-        <span id="cover-size">Cover size</span>
-        <div className="choice" role="group" aria-labelledby="cover-size">
-          {SIZES.map(([label, size]) => (
-            <button key={size} aria-pressed={cover === size} onClick={() => onCover(size)}>{label}</button>
-          ))}
-        </div>
-      </div>
-      <label className="row">
-        <span>
-          Rotate the banner
-          <small>{noMotion ? "Off while Windows animations are off" : "Shows your 5 most recent games in turn"}</small>
-        </span>
-        <input type="checkbox" role="switch" disabled={noMotion} checked={rotate && !noMotion} onChange={(e) => onRotate(e.target.checked)} />
-      </label>
-      <div className="row">
-        <span>
-          Installed games
-          <small>Checked when you open PugPlay and after you play</small>
-          <small role="status">{scan?.scanWaiting ? "Will scan when your game closes" : scanText(scan?.lastScan ?? null, now)}</small>
-        </span>
-        <button
-          className="quiet"
-          disabled={!scan || scan.scanning || scan.scanWaiting}
-          onClick={() => void api.rescan().catch(onError)}
-        >
-          {scan?.scanning ? "Scanning" : "Scan now"}
-        </button>
-      </div>
-      <label className="row">
-        <span>
-          Show my Roblox game on Discord
-          <small>Its name, icon and how long you've been in it</small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          disabled={discord === null}
-          checked={discord ?? false}
-          onChange={(e) => {
-            const on = e.target.checked;
-            api.setDiscordRoblox(on).then(() => setDiscord(on), onError);
-          }}
-        />
-      </label>
-      <h3>Ignored games</h3>
-      {ignored.length === 0 && <p className="muted">None. Right-click a game to leave it out.</p>}
-      <ul className="ignored">
-        {ignored.map(([id, name, store]) => (
-          <li key={id}>
-            <span>{name}<small>{store}</small></span>
-            <button
-              className="quiet"
-              onClick={() => api.setIgnored(id, false).then(() => { load(); onChanged(); }, onError)}
-            >
-              Restore
-            </button>
-          </li>
-        ))}
-      </ul>
-      <details>
-        <summary>Advanced</summary>
-        <CoverKey onError={onError} />
-      </details>
-    </Dialog>
   );
 }

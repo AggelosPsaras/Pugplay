@@ -88,6 +88,8 @@ export const api = {
   welcomed: () => invoke<void>("welcomed"),
   discordRoblox: () => invoke<boolean>("discord_roblox"),
   setDiscordRoblox: (on: boolean) => invoke<void>("set_discord_roblox", { on }),
+  versions: () => invoke<[current: string, newer: string | null]>("versions"),
+  openReleases: () => invoke<void>("open_releases"),
   visible: () => invoke<boolean>("visible"),
   status: () => invoke<Status>("status"),
 };

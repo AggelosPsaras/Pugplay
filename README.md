@@ -54,7 +54,7 @@ To check that your download is complete and unchanged, compare its SHA-256 with 
 Get-FileHash .\PugPlay_*_x64-setup.exe
 ```
 
-**New version:** open the newer installer. It closes PugPlay, which saves the current session, and keeps your playtime, settings and covers.
+**New version:** from 0.3.0 on, Settings tells you when there is one. Open the newer installer, without uninstalling first. It closes PugPlay, which saves the current session, and keeps your playtime, settings and covers.
 
 **Uninstall:** in Windows Settings, open Apps, then Installed apps, and choose PugPlay. This removes the app and its autostart entry. Your playtime, settings and covers are kept unless you tick **Also delete my playtime, settings and covers**.
 
@@ -112,7 +112,7 @@ To make a group, click the + above the covers and type a name. Then drag covers 
 
 The News page shows patch notes and news for your favorite Steam and Riot games, newest first, for all of them or one, and only patches if you like. Click an item to open it in your browser. A game's own page has its latest few items. A dot on a favorite's cover means there is a patch you haven't seen, and goes away once you have. Riot games have patch notes only. For Steam games, PugPlay goes by the developer's label and the title, so it can sometimes mistake what is a patch.
 
-To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it under Advanced in Settings, which lists the steps. PugPlay also offers this the first time you open it. PugPlay never replaces a cover you chose yourself.
+To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it in Settings, which lists the steps. PugPlay also offers this the first time you open it. PugPlay never replaces a cover you chose yourself.
 
 ### Command line
 
@@ -157,6 +157,7 @@ Some games have their own rules:
 - PugPlay itself goes online only for these things:
   - **News** for your favorite games, and for a game whose page you open. Steam is sent the game's public app ID, and Riot's websites are asked for their public patch notes page. No account, cookie, playtime or library is sent. This happens at most every four hours per game, or when you press Refresh, and never while a game is running. The latest items are saved on your PC, as the source provides them and without any guarantee. Clicking one opens it in your browser.
   - **Cover art**, if you add a SteamGridDB key. It then sends SteamGridDB your key and the name or Steam app ID of the games it looks up. The key is stored in Windows Credential Manager.
+  - **New versions.** About once a day, and never while a game is running, GitHub is asked for the public list of PugPlay's releases. Nothing about you, your PC or your version is sent. If there is a newer one, Settings says so. Nothing is downloaded or installed by itself.
   - **Names and icons of Roblox games** you play. Roblox is sent the game's public ID, without your account or any cookie, and the icon is downloaded from Roblox's image server. This happens about once a week per game, or sooner if something was missing, and is the only time PugPlay goes online by itself while a game is running.
   - **Show my Roblox game on Discord**, which is off unless you turn it on in Settings. Discord, through its app on your PC, is sent the game's name, the address of its icon, the text "Roblox via PugPlay" and the time you joined. Who can see that depends on your Discord settings. There is no Join button.
 

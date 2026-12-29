@@ -22,7 +22,7 @@ fn key_name() -> String {
 /// Set for a new database until the welcome was shown.
 pub const WELCOME: &str = "welcome";
 
-const NO_KEY: &str = "Add a SteamGridDB key under Advanced in Settings first";
+const NO_KEY: &str = "Add a SteamGridDB key in Settings first";
 
 /// Where covers come from. This is the one place to change to use another server.
 fn provider() -> Option<Box<dyn CoverProvider>> {
