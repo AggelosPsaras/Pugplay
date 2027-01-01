@@ -198,6 +198,8 @@ fn damaged_data_is_an_error_and_names_are_not_paths() {
     d.remove("another").unwrap();
     assert!(d.remove("another").is_err() && d.remove("../choices").is_err());
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert!(d.folder("pictures").unwrap().is_dir() && d.folder("..").is_err());
+    assert_eq!(d.names(), Ok(vec!["choices".to_string()]));
     std::fs::write(dir.join("choices.json"), "{").unwrap();
     assert!(d.load::<u32>("choices").is_err());
     for bad in ["", "..", "../x", "a/b", "C:x", "a.b"] {

@@ -117,6 +117,16 @@ impl Data {
         Ok(names)
     }
 
+    /// A folder inside for other files, such as pictures. It is made if needed.
+    pub fn folder(&self, name: &str) -> Result<PathBuf, String> {
+        if !safe(name) {
+            return Err(format!("\"{name}\" can't be a folder name"));
+        }
+        let dir = self.0.join(name);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("The folder {name} can't be made: {e}"))?;
+        Ok(dir)
+    }
+
     pub fn remove(&self, name: &str) -> Result<(), String> {
         std::fs::remove_file(self.file(name)?).map_err(|e| format!("{name}.json can't be deleted: {e}"))
     }

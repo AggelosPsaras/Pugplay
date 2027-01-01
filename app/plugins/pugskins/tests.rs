@@ -3,7 +3,7 @@
 use super::league::Answer;
 use super::*;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::time::Instant;
 
 #[derive(Default)]
 struct Fake {
@@ -15,6 +15,10 @@ struct Fake {
     sent: Vec<Value>,
     /// Done just before the given number of reads of the phase from now.
     later: Option<(usize, fn(&mut Fake))>,
+    /// How often League was opened.
+    opened: u32,
+    /// Everything that was asked.
+    asked: Vec<String>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -36,6 +40,7 @@ struct Shared(Arc<Mutex<Fake>>);
 impl Client for Shared {
     fn get(&self, path: &str) -> Result<Answer, Problem> {
         let mut f = self.0.lock().unwrap();
+        f.asked.push(path.into());
         if path == PHASE {
             if let Some((n, act)) = f.later.take() {
                 if n == 0 { act(&mut f) } else { f.later = Some((n - 1, act)) }
@@ -45,9 +50,15 @@ impl Client for Shared {
             return Err(Problem::Closed);
         }
         Ok(match f.pages.get(path) {
+            Some(v) if v == "jpg" => Answer { status: 200, body: vec![0xFF, 0xD8, 0xFF, 0xE0] },
             Some(v) => Answer { status: 200, body: serde_json::to_vec(v).unwrap() },
             None => Answer { status: 404, body: br#"{"errorCode":"RESOURCE_NOT_FOUND"}"#.to_vec() },
         })
+    }
+
+    fn running(&self) -> Option<String> {
+        let f = self.0.lock().unwrap();
+        (!f.closed).then(|| f.opened.to_string())
     }
 
     fn save(&self, settings: &Value) -> Result<u16, Problem> {
@@ -81,7 +92,7 @@ impl Shared {
                  "ownership": { "owned": owned, "rental": { "rented": !owned } }, "chromas": chromas })
         };
         let chroma = |id: i64, owned: bool| j!({ "id": id, "name": "Ruby", "colors": ["#D33528", "#D33528"], "ownership": { "owned": owned } });
-        let champion = |id: i64, name: &str, skins: Value| j!({ "id": id, "name": name, "skins": skins });
+        let champion = |id: i64, name: &str, skins: Value| j!({ "id": id, "name": name, "skins": skins, "ownership": { "owned": true } });
         self.set(
             &format!("/lol-champions/v1/inventories/{id}/champions"),
             j!([
@@ -103,15 +114,23 @@ struct Setup {
 
 impl Drop for Setup {
     fn drop(&mut self) {
+        self.plugin.stop();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 fn setup(name: &str) -> Setup {
+    watching(name, LOOK)
+}
+
+/// Looks for League this often. The normal time is longer than any test.
+fn watching(name: &str, look: Duration) -> Setup {
     let dir = std::env::temp_dir().join(format!("pugskins-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let league = Shared::default();
-    let plugin = PugSkins::with(Box::new(league.clone()));
+    league.0.lock().unwrap().closed = look != LOOK;
+    let mut plugin = PugSkins::with(Box::new(league.clone()));
+    plugin.look = look;
     plugin.start(&Data::new(dir.clone())).unwrap();
     Setup { league, plugin, dir }
 }
@@ -192,8 +211,6 @@ fn remembers_choices_for_each_account() {
 
     s.league.login(6);
     assert_eq!(s.call("load", j!(null)).unwrap()["choices"], j!({}));
-    // A page that still shows the other account.
-    assert!(s.choose(5, 7, Some(7005)).is_err());
     s.league.login(5);
     assert_eq!(s.call("load", j!(null)).unwrap()["choices"], j!({ "14": 14015 }));
 }
@@ -250,7 +267,7 @@ fn saves_only_what_was_chosen_and_backs_up_first() {
     assert_eq!(s.settings(), wanted);
     let b = s.backups();
     assert_eq!((b.len(), &b[0]["count"], &b[0]["restore"]), (1, &j!(2), &j!(false)));
-    let kept: Backup = s.plugin.data().unwrap().load(b[0]["id"].as_str().unwrap()).unwrap().unwrap();
+    let kept: Backup = s.plugin.core.data().unwrap().load(b[0]["id"].as_str().unwrap()).unwrap().unwrap();
     assert_eq!(kept.settings, before);
     // All there now, so there is nothing more to save.
     assert_eq!(s.call("save", j!({ "account": 5, "choices": {} })), Err("There is nothing to save".into()));
@@ -297,7 +314,7 @@ fn never_saves_what_the_page_did_not_show_or_what_is_not_owned() {
     assert!(save(j!({ "7": 7000 })).unwrap_err().contains("Something changed"));
     assert!(save(j!({ "7": 7000, "14": 14016 })).unwrap_err().contains("Something changed"));
     // Refunded since it was chosen.
-    s.league.set("/lol-champions/v1/inventories/5/champions", j!([{ "id": 7, "name": "LeBlanc", "skins": [{ "id": 7000 }] }]));
+    s.league.set("/lol-champions/v1/inventories/5/champions", j!([{ "id": 7, "name": "LeBlanc", "skins": [{ "id": 7000 }], "ownership": { "owned": true } }]));
     assert!(s.save().unwrap_err().contains("don't own"));
     s.league.login(5);
     s.league.set(SETTINGS, j!({ "data": {} }));
@@ -370,7 +387,7 @@ fn all_choices_can_be_replaced_at_once() {
 #[test]
 fn keeps_the_first_backup_and_the_newest() {
     let s = Setup::ready("tidy");
-    let data = s.plugin.data().unwrap();
+    let data = s.plugin.core.data().unwrap();
     for n in 0..40 {
         data.save(&format!("backup-5-{}", 1_000_000_000_000i64 + n), &Backup { at: n, changes: Choices::new(), restore: false, settings: j!(null) }).unwrap();
     }
@@ -378,4 +395,95 @@ fn keeps_the_first_backup_and_the_newest() {
     let b = s.backups();
     assert_eq!(b.len(), BACKUPS);
     assert_eq!((&b[0]["count"], &b[BACKUPS - 1]["at"], &b[BACKUPS - 2]["at"]), (&j!(2), &j!(0), &j!(12)));
+}
+
+fn until(what: &str, f: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !f() {
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn each_time_league_opens_only_what_is_new_is_added() {
+    let s = watching("library", Duration::from_millis(10));
+    let picture = |id: i64| s.dir.join("pictures").join(format!("{id}.jpg"));
+    let asked = |path: &str| s.league.0.lock().unwrap().asked.iter().filter(|a| a.as_str() == path).count();
+    let tiles = [1000, 7000, 7005, 14000, 14014];
+    // Nothing is asked while League is closed, and nothing is made up.
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(s.league.0.lock().unwrap().asked.len(), 0);
+    assert_eq!(s.call("stored", j!(null)), Ok(j!(null)));
+
+    // Open, but the login takes a while, and then a game runs.
+    s.fake(|f| f.closed = false);
+    until("asks who is logged in", || asked(SUMMONER) > 1);
+    for id in tiles.iter().chain(&[7006]) {
+        s.league.set(&format!("/lol-game-data/assets/{id}.jpg"), j!("jpg"));
+    }
+    s.league.login(5);
+    s.league.set(PHASE, j!("InProgress"));
+    until("sees the game", || asked(PHASE) > 2);
+    assert!(!s.dir.join("skins-5.json").exists());
+    s.league.set(PHASE, j!("None"));
+    until("has all pictures", || tiles.iter().all(|id| picture(*id).is_file()));
+    assert!(!picture(7006).exists());
+    until("is done", || {
+        let n = s.league.0.lock().unwrap().asked.len();
+        std::thread::sleep(Duration::from_millis(60));
+        s.league.0.lock().unwrap().asked.len() == n
+    });
+
+    // Closed: all there, and choosing still works.
+    s.fake(|f| f.closed = true);
+    let all = s.call("stored", j!(null)).unwrap();
+    assert_eq!((&all["account"], all["champions"].as_array().unwrap().len()), (&j!(5), 3));
+    assert!(s.call("picture", j!("/lol-game-data/assets/7005.jpg")).unwrap().as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+    assert_eq!(s.choose(5, 7, Some(7000)), Ok(j!({ "7": 7000 })));
+    assert!(s.choose(5, 7, Some(7006)).is_err() && s.choose(6, 7, Some(7000)).is_err());
+    std::thread::sleep(Duration::from_millis(50));
+
+    // Opened again with one more skin: only its picture is fetched.
+    let path = "/lol-champions/v1/inventories/5/champions";
+    s.fake(|f| {
+        f.pages.get_mut(path).unwrap()[2]["skins"][2]["ownership"]["owned"] = j!(true);
+        f.asked.clear();
+        (f.closed, f.opened) = (false, 1);
+    });
+    until("has the new picture", || picture(7006).is_file());
+    assert_eq!(tiles.iter().map(|id| asked(&format!("/lol-game-data/assets/{id}.jpg"))).sum::<usize>(), 0);
+    assert_eq!(s.call("stored", j!(5)).unwrap()["champions"][1]["skins"].as_array().unwrap().len(), 3);
+    assert_eq!(s.call("stored", j!(5)).unwrap()["choices"], j!({ "7": 7000 }));
+}
+
+#[test]
+fn what_is_kept_is_not_lost_to_a_half_loaded_league_or_damage() {
+    let s = setup("kept");
+    s.league.login(5);
+    s.call("load", j!(null)).unwrap();
+    let file = s.dir.join("skins-5.json");
+    let before = (std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap());
+    // Nothing new, so nothing is written.
+    std::thread::sleep(Duration::from_millis(20));
+    s.call("load", j!(null)).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before.1);
+    // League lists everything as not owned for a moment.
+    let path = "/lol-champions/v1/inventories/5/champions";
+    s.fake(|f| f.pages.get_mut(path).unwrap().as_array_mut().unwrap().iter_mut().for_each(|c| c["ownership"]["owned"] = j!(false)));
+    assert!(s.call("load", j!(null)).unwrap_err().contains("hasn't loaded"));
+    assert_eq!(std::fs::read(&file).unwrap(), before.0);
+    std::fs::write(&file, "{").unwrap();
+    assert_eq!(s.call("stored", j!(5)), Ok(j!(null)));
+    s.league.login(5);
+    s.call("load", j!(null)).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), before.0);
+}
+
+#[test]
+fn stops_at_once() {
+    let s = watching("stops", Duration::from_secs(600));
+    let from = Instant::now();
+    s.plugin.stop();
+    assert!(from.elapsed() < Duration::from_secs(2));
 }

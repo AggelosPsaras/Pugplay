@@ -1,20 +1,20 @@
 //! What League says about champions and skins, cut down to what the page needs.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Champion to skin. A champion's default skin is its number times 1000.
 pub type Choices = BTreeMap<i64, i64>;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Chroma {
     pub id: i64,
     pub name: String,
     pub colors: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Skin {
     pub id: i64,
     pub name: String,
@@ -23,7 +23,7 @@ pub struct Skin {
     pub chromas: Vec<Chroma>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Champion {
     pub id: i64,
     pub name: String,
@@ -79,6 +79,12 @@ pub fn champions(v: &Value) -> Vec<Champion> {
         .collect();
     all.sort_by_key(|c| c.name.to_lowercase());
     all
+}
+
+/// Whether League knows yet what the account owns. Just after logging in it can
+/// list everything as not owned.
+pub fn ready(v: &Value) -> bool {
+    list(v).iter().any(|c| c["id"].as_i64().is_some_and(|id| id > 0) && owned(c))
 }
 
 /// The skins League has saved. None if they aren't where they should be.

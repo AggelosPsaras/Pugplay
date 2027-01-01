@@ -18,16 +18,16 @@ type Loaded = { account: number; champions: Champion[]; saved: Choices; choices:
 const EVERY = 4000;
 const FILTERS: [Filter, string][] = [["all", "All"], ["skins", "Has skins"], ["none", "No skin chosen"]];
 
-/** Instead of the champions. */
+/** Instead of the champions, if none are kept yet. */
 const EMPTY: Partial<Record<Status["state"], [string, string]>> = {
-  closed: ["League of Legends is closed", "Open it and log in, and your champions show up here by themselves."],
+  closed: ["League of Legends is closed", "Open it and log in once. Your champions and skins are then kept on this PC, so you can see them any time."],
   login: ["You aren't logged in to League", "Log in, and your champions show up here by themselves."],
   game: ["You're in a game", "Your champions show up here when it's over."],
 };
 /** Above the champions. */
 const NOTE: Partial<Record<Status["state"], string>> = {
-  closed: "League is closed. You see your skins as they were.",
-  login: "You aren't logged in to League. You see your skins as they were.",
+  closed: "League is closed. You can choose skins now, and save them when it's open.",
+  login: "You aren't logged in to League. You can choose skins now, and save them once you are.",
   select: "You're in champion select. You can choose skins, and save them when it's over.",
   game: "You're in a game. You can choose skins, and save them when it's over.",
   busy: "League is busy with a queue or the end of a game. You can choose skins, and save them after that.",
@@ -126,6 +126,13 @@ export default function PugSkins({ call, onError }: PageProps) {
   }, [call]);
 
   const { state, account } = status ?? {};
+  // At once what was kept, and then what League says. Without an account it's the last one.
+  useEffect(() => {
+    call<Loaded | null>("stored", account ?? null).then(
+      (kept) => kept && setLoaded((l) => (l && (account === undefined || l.account === account) ? l : kept)),
+      onError,
+    );
+  }, [account, call, onError]);
   // Another account's champions are never shown, not even for a moment.
   const mine = loaded && (account === undefined || loaded.account === account) ? loaded : null;
   // Again after champion select or a game, as League can have saved other skins.
@@ -177,7 +184,7 @@ export default function PugSkins({ call, onError }: PageProps) {
   const waiting = mine ? mine.champions.filter((c) => differs(c, mine.choices, mine.saved)) : [];
   const lost = mine ? waiting.filter((c) => overwritten(c, mine.choices, mine.saved, mine.sent)) : [];
   const empty = state && !mine ? EMPTY[state] : undefined;
-  const error = status?.error ?? failed;
+  const error = status?.error ?? (state === "ready" ? failed : "");
 
   return (
     <div className="pugskins">

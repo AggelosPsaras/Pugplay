@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Why League can't answer right now.
@@ -28,6 +29,9 @@ pub const SETTINGS: &str = "/lol-settings/v2/account/LCUPreferences/champ-select
 pub trait Client: Send + Sync {
     /// One GET request.
     fn get(&self, path: &str) -> Result<Answer, Problem>;
+    /// Something that is different each time League is opened, or None while it's
+    /// closed. Only looks at a file, without asking League.
+    fn running(&self) -> Option<String>;
     /// Sends `SETTINGS`, whole. Returns League's status.
     fn save(&self, settings: &Value) -> Result<u16, Problem>;
 }
@@ -77,6 +81,8 @@ fn folder() -> Option<PathBuf> {
 pub struct Local {
     agent: ureq::Agent,
     find: fn() -> Option<PathBuf>,
+    /// Where League was last found, as looking for it reads several files.
+    found: Mutex<Option<PathBuf>>,
 }
 
 impl Local {
@@ -97,17 +103,25 @@ impl Local {
             .timeout_global(Some(Duration::from_secs(15)))
             .build()
             .into();
-        Local { agent, find }
+        Local { agent, find, found: Mutex::new(None) }
     }
 }
 
 impl Local {
+    fn lockfile(&self) -> Option<PathBuf> {
+        let mut found = self.found.lock().unwrap();
+        if !found.as_ref().is_some_and(|f| f.is_dir()) {
+            *found = (self.find)();
+        }
+        found.as_ref().map(|f| f.join("lockfile"))
+    }
+
     /// The address for a path, and what proves that we may ask.
     fn door(&self, path: &str) -> Result<(String, String), Problem> {
         if !path.starts_with('/') {
             return Err(Problem::Other("That isn't something to ask League".into()));
         }
-        let file = (self.find)().ok_or(Problem::Closed)?.join("lockfile");
+        let file = self.lockfile().ok_or(Problem::Closed)?;
         let text = match std::fs::read_to_string(file) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Problem::Closed),
@@ -136,6 +150,12 @@ impl Client for Local {
         Ok(Answer { status: r.status().as_u16(), body: body.map_err(|_| Problem::Other("League stopped answering".into()))? })
     }
 
+    fn running(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.lockfile()?).ok()?;
+        // Its process and port, and never the password.
+        Lock::read(&text).and_then(|l| Some(format!("{}:{}", text.split(':').nth(1)?, l.port)))
+    }
+
     fn save(&self, settings: &Value) -> Result<u16, Problem> {
         let (url, auth) = self.door(SETTINGS)?;
         let r = self.agent.patch(url).header("Authorization", auth).header("Content-Type", "application/json").send(settings.to_string());
@@ -143,19 +163,41 @@ impl Client for Local {
     }
 }
 
-/// A picture from League as an address the page can show.
-pub fn picture(c: &dyn Client, path: &str) -> Result<String, Problem> {
+/// The name to keep one of League's pictures under. None if it isn't one.
+pub fn picture_file(path: &str) -> Option<String> {
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/._-".contains(&b);
-    if !path.starts_with("/lol-game-data/assets/") || path.contains("..") || !path.bytes().all(fine) {
-        return Err(Problem::Other("That isn't one of League's pictures".into()));
+    let name = path.strip_prefix("/lol-game-data/assets/")?;
+    (!name.is_empty() && name.len() < 200 && !name.contains("..") && name.bytes().all(fine)).then(|| name.replace('/', "_").to_lowercase())
+}
+
+fn kind(data: &[u8]) -> Option<&'static str> {
+    pugplay::covers::image_ext(data).map(|k| if k == "jpg" { "jpeg" } else { k })
+}
+
+/// A picture, kept in `dir` from the first time on.
+pub fn picture(c: &dyn Client, dir: &Path, path: &str) -> Result<Vec<u8>, Problem> {
+    let name = picture_file(path).ok_or_else(|| Problem::Other("That isn't one of League's pictures".into()))?;
+    let file = dir.join(&name);
+    if let Some(d) = std::fs::read(&file).ok().filter(|d| kind(d).is_some()) {
+        return Ok(d);
     }
     let a = c.get(path)?;
-    let kind = match pugplay::covers::image_ext(&a.body) {
-        Some("jpg") => "jpeg",
-        Some(k) if a.status == 200 => k,
-        _ => return Err(Problem::Other("League doesn't have that picture".into())),
-    };
-    Ok(format!("data:image/{kind};base64,{}", base64(&a.body)))
+    if a.status != 200 || kind(&a.body).is_none() {
+        return Err(Problem::Other("League doesn't have that picture".into()));
+    }
+    // Under another name first, so there is never half a picture. Two can do this
+    // at once. If it can't be kept, it can still be shown.
+    static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let new = dir.join(format!("{}.new", TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    if std::fs::write(&new, &a.body).and_then(|_| std::fs::rename(&new, &file)).is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    Ok(a.body)
+}
+
+/// A picture as an address the page can show.
+pub fn address(picture: &[u8]) -> String {
+    format!("data:image/{};base64,{}", kind(picture).unwrap_or("png"), base64(picture))
 }
 
 #[cfg(test)]

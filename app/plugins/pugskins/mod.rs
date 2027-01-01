@@ -2,6 +2,9 @@
 //! talks to the League client, `skins` understands its answers, and this keeps
 //! the player's choices and saves them to League when asked. Every save makes a
 //! backup first and is read back afterwards.
+//!
+//! Champions, owned skins and their pictures are kept on this PC. Each time
+//! League is opened, what has changed since is added.
 
 mod league;
 mod skins;
@@ -11,18 +14,39 @@ use pugplay::plugins::{Data, Plugin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json as j, Value};
 use skins::{Champion, Choices};
-use std::sync::Mutex;
+use std::collections::BTreeSet;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 const SUMMONER: &str = "/lol-summoner/v1/current-summoner";
 const PHASE: &str = "/lol-gameflow/v1/gameflow-phase";
 /// How many backups to keep for each account, and always the very first.
 const BACKUPS: usize = 30;
 
+/// How often to see whether League was opened.
+const LOOK: Duration = Duration::from_secs(10);
+
 pub struct PugSkins {
+    core: Arc<Core>,
+    look: Duration,
+    watch: Mutex<Option<(Sender<()>, JoinHandle<()>)>>,
+}
+
+struct Core {
     league: Box<dyn Client>,
     data: Mutex<Option<Data>>,
-    /// Whose champions the page last got, and which.
-    loaded: Mutex<Option<(i64, Vec<Champion>)>>,
+    /// Held while anything is changed, so two changes can't undo each other.
+    turn: Mutex<()>,
+}
+
+/// What is kept of an account, to show while League is closed.
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Kept {
+    champions: Vec<Champion>,
+    /// What League had saved when last seen.
+    saved: Choices,
 }
 
 #[derive(Deserialize)]
@@ -71,7 +95,93 @@ impl PugSkins {
     }
 
     pub fn with(league: Box<dyn Client>) -> Self {
-        PugSkins { league, data: Mutex::new(None), loaded: Mutex::new(None) }
+        let core = Core { league, data: Mutex::new(None), turn: Mutex::new(()) };
+        PugSkins { core: Arc::new(core), look: LOOK, watch: Mutex::new(None) }
+    }
+}
+
+impl Core {
+    /// Waits for League to be opened, each time, and then adds what is new.
+    fn watch(&self, look: Duration, stop: &Receiver<()>) {
+        pugplay::win::background_thread();
+        let mut done = None;
+        while stop.recv_timeout(look) == Err(RecvTimeoutError::Timeout) {
+            let now = self.league.running();
+            if now.is_none() {
+                done = None;
+            } else if now != done && self.sync(stop) {
+                done = now;
+            }
+        }
+    }
+
+    /// Whether everything is up to date. If not, it has to be tried again: League
+    /// can still be starting, nobody can be logged in, or a game can be running.
+    fn sync(&self, stop: &Receiver<()>) -> bool {
+        let quiet = || matches!(self.status()["state"].as_str(), Some("ready" | "select" | "busy"));
+        if !quiet() {
+            return false;
+        }
+        let Ok((_, kept)) = self.refresh() else { return false };
+        let Ok(dir) = self.data().and_then(|d| d.folder(PICTURES)) else { return false };
+        let paths: BTreeSet<&str> = kept.champions.iter().flat_map(|c| &c.skins).map(|s| s.tile.as_str()).collect();
+        let missing = paths.into_iter().filter(|p| league::picture_file(p).is_some_and(|f| !dir.join(f).is_file()));
+        for (n, path) in missing.enumerate() {
+            // A short rest between them, so League and the PC don't notice.
+            if stop.recv_timeout(Duration::from_millis(15)) != Err(RecvTimeoutError::Timeout) || (n % 20 == 19 && !quiet()) {
+                return false;
+            }
+            if league::picture(&*self.league, &dir, path) == Err(Problem::Closed) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Asks League for everything, and writes down what is different.
+    fn refresh(&self) -> Result<(i64, Kept), String> {
+        let account = self.account().map_err(said)?;
+        let champions = self.champions(account)?;
+        let (_, saved) = self.settings()?;
+        // All of it has to be from the same account.
+        if self.account().map_err(said)? != account {
+            return Err("The League account changed. Try again.".into());
+        }
+        let _turn = self.turn.lock().unwrap();
+        let (data, kept) = (self.data()?, Kept { champions, saved });
+        // One that can't be read is simply replaced, as League has it all.
+        if self.kept(account).ok().flatten().as_ref() != Some(&kept) {
+            data.save(&skins_of(account), &kept)?;
+        }
+        if data.load::<i64>(LAST).ok().flatten() != Some(account) {
+            data.save(LAST, &account)?;
+        }
+        Ok((account, kept))
+    }
+
+    fn kept(&self, account: i64) -> Result<Option<Kept>, String> {
+        self.data()?.load(&skins_of(account))
+    }
+
+    fn answer(&self, account: i64, k: &Kept) -> Result<Value, String> {
+        Ok(j!({
+            "account": account, "champions": k.champions, "saved": k.saved,
+            "choices": self.choices(account)?, "sent": self.sent(account)?,
+        }))
+    }
+
+    /// What was kept for an account, or for the last one. Null if there is nothing.
+    fn stored(&self, account: Option<i64>) -> Result<Value, String> {
+        let Some(account) = account.or(self.data()?.load(LAST).ok().flatten()) else { return Ok(Value::Null) };
+        match self.kept(account) {
+            Ok(Some(k)) => self.answer(account, &k),
+            _ => Ok(Value::Null),
+        }
+    }
+
+    /// The champions a choice can be for.
+    fn known(&self, account: i64) -> Result<Vec<Champion>, String> {
+        Ok(self.kept(account)?.ok_or("Open League once, so PugSkins knows your skins")?.champions)
     }
 
     /// Who is logged in, by League's number for the account.
@@ -120,7 +230,7 @@ impl PugSkins {
     fn champions(&self, account: i64) -> Result<Vec<Champion>, String> {
         let all = json(&*self.league, &format!("/lol-champions/v1/inventories/{account}/champions")).map_err(said)?;
         let champions = skins::champions(&all);
-        if champions.is_empty() {
+        if champions.is_empty() || !skins::ready(&all) {
             return Err("League hasn't loaded your champions yet".into());
         }
         Ok(champions)
@@ -134,25 +244,14 @@ impl PugSkins {
     }
 
     fn load(&self) -> Result<Value, String> {
-        let account = self.account().map_err(said)?;
-        let champions = self.champions(account)?;
-        let (_, saved) = self.settings()?;
-        // Choices can only be for the account the champions are from.
-        if self.account().map_err(said)? != account {
-            return Err("The League account changed. Try again.".into());
-        }
-        let answer = j!({ "account": account, "champions": champions, "saved": saved, "choices": self.choices(account)?, "sent": self.sent(account)? });
-        *self.loaded.lock().unwrap() = Some((account, champions));
-        Ok(answer)
+        let (account, kept) = self.refresh()?;
+        self.answer(account, &kept)
     }
 
     /// Remembers a choice on this PC and returns all of them.
     fn choose(&self, c: Choose) -> Result<Value, String> {
-        // Held until it is saved, so two quick choices can't undo each other.
-        let loaded = self.loaded.lock().unwrap();
-        let Some((_, champions)) = loaded.as_ref().filter(|(a, _)| *a == c.account) else {
-            return Err("The League account changed. Open PugSkins again.".into());
-        };
+        let _turn = self.turn.lock().unwrap();
+        let champions = self.known(c.account)?;
         let champion = champions.iter().find(|x| x.id == c.champion).ok_or("There is no such champion")?;
         let mut all = self.choices(c.account)?;
         match c.skin {
@@ -166,11 +265,8 @@ impl PugSkins {
 
     /// Puts other choices in place of all there are.
     fn choose_all(&self, m: Many) -> Result<Value, String> {
-        let loaded = self.loaded.lock().unwrap();
-        let Some((_, champions)) = loaded.as_ref().filter(|(a, _)| *a == m.account) else {
-            return Err("The League account changed. Open PugSkins again.".into());
-        };
-        owns(champions, &m.choices)?;
+        let _turn = self.turn.lock().unwrap();
+        owns(&self.known(m.account)?, &m.choices)?;
         self.data()?.save(&file(m.account), &m.choices)?;
         Ok(j!(m.choices))
     }
@@ -246,8 +342,7 @@ impl PugSkins {
     /// Saves the choices that League doesn't have yet. `choices` is what the page
     /// showed would change, and nothing else is ever saved.
     fn save(&self, m: Many) -> Result<Value, String> {
-        // Held until the end, so choices can't change under it.
-        let _turn = self.loaded.lock().unwrap();
+        let _turn = self.turn.lock().unwrap();
         self.safe(m.account)?;
         let (original, saved) = self.settings()?;
         let all = self.choices(m.account)?;
@@ -283,7 +378,7 @@ impl PugSkins {
     /// Puts every skin back as it was in a backup. Nothing else in it, such as
     /// summoner spells, which can have changed since.
     fn restore(&self, r: Restore) -> Result<Value, String> {
-        let _turn = self.loaded.lock().unwrap();
+        let _turn = self.turn.lock().unwrap();
         if !self.backup_names(r.account)?.contains(&r.backup) {
             return Err("That backup is gone".into());
         }
@@ -315,6 +410,14 @@ fn owns(champions: &[Champion], choices: &Choices) -> Result<(), String> {
     if choices.iter().all(fine) { Ok(()) } else { Err("You don't own one of those skins".into()) }
 }
 
+/// The account that was last seen.
+const LAST: &str = "last-account";
+const PICTURES: &str = "pictures";
+
+fn skins_of(account: i64) -> String {
+    format!("skins-{account}")
+}
+
 fn backups(account: i64) -> String {
     format!("backup-{account}-")
 }
@@ -325,28 +428,42 @@ fn file(account: i64) -> String {
 
 impl Plugin for PugSkins {
     fn start(&self, data: &Data) -> Result<(), String> {
-        *self.data.lock().unwrap() = Some(data.clone());
+        *self.core.data.lock().unwrap() = Some(data.clone());
+        let (stop, stopped) = mpsc::channel();
+        let (core, look) = (self.core.clone(), self.look);
+        let thread = std::thread::Builder::new().name("pugskins".into()).spawn(move || core.watch(look, &stopped)).map_err(|e| e.to_string())?;
+        *self.watch.lock().unwrap() = Some((stop, thread));
         Ok(())
     }
 
-    /// Waits for a save to finish.
+    /// Waits for a save to finish, and for the watching to end.
     fn stop(&self) {
-        drop(self.loaded.lock());
+        drop(self.core.turn.lock());
+        if let Some((stop, thread)) = self.watch.lock().unwrap().take() {
+            drop(stop);
+            let _ = thread.join();
+        }
     }
 
     fn call(&self, name: &str, args: Value) -> Result<Value, String> {
         fn read<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
             serde_json::from_value(v).map_err(|e| e.to_string())
         }
+        let core = &self.core;
         match name {
-            "status" => Ok(self.status()),
-            "load" => self.load(),
-            "choose" => self.choose(read(args)?),
-            "chooseAll" => self.choose_all(read(args)?),
-            "save" => self.save(read(args)?),
-            "backups" => self.backups(read(args)?),
-            "restore" => self.restore(read(args)?),
-            "picture" => league::picture(&*self.league, args.as_str().unwrap_or_default()).map(Value::from).map_err(said),
+            "status" => Ok(core.status()),
+            "load" => core.load(),
+            "stored" => core.stored(read(args)?),
+            "choose" => core.choose(read(args)?),
+            "chooseAll" => core.choose_all(read(args)?),
+            "save" => core.save(read(args)?),
+            "backups" => core.backups(read(args)?),
+            "restore" => core.restore(read(args)?),
+            "picture" => {
+                let dir = core.data()?.folder(PICTURES)?;
+                let picture = league::picture(&*core.league, &dir, args.as_str().unwrap_or_default()).map_err(said)?;
+                Ok(league::address(&picture).into())
+            }
             _ => Err(format!("There is no \"{name}\"")),
         }
     }
