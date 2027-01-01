@@ -103,6 +103,25 @@ impl Data {
     }
 }
 
+impl Data {
+    /// Everything that was saved, in order.
+    pub fn names(&self) -> Result<Vec<String>, String> {
+        let all = match std::fs::read_dir(&self.0) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(format!("The plugin's folder can't be read: {e}")),
+        };
+        let name = |f: std::fs::DirEntry| f.file_name().to_str()?.strip_suffix(".json").map(String::from);
+        let mut names: Vec<String> = all.flatten().filter_map(name).collect();
+        names.sort();
+        Ok(names)
+    }
+
+    pub fn remove(&self, name: &str) -> Result<(), String> {
+        std::fs::remove_file(self.file(name)?).map_err(|e| format!("{name}.json can't be deleted: {e}"))
+    }
+}
+
 /// The part of a plugin that runs outside its page.
 pub trait Plugin: Send + Sync {
     /// Runs away from the window's thread.

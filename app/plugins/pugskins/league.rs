@@ -1,5 +1,6 @@
 //! Talks to the League client that runs on this PC, the way its own window
-//! does. Nothing here can reach another computer, and only reading is possible.
+//! does. Nothing here can reach another computer, and the only thing it can
+//! change is the page of settings with the last used skins.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -20,9 +21,15 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-/// One GET request. The tests have a League of their own.
+/// The settings League keeps for champion select.
+pub const SETTINGS: &str = "/lol-settings/v2/account/LCUPreferences/champ-select";
+
+/// The tests have a League of their own.
 pub trait Client: Send + Sync {
+    /// One GET request.
     fn get(&self, path: &str) -> Result<Answer, Problem>;
+    /// Sends `SETTINGS`, whole. Returns League's status.
+    fn save(&self, settings: &Value) -> Result<u16, Problem>;
 }
 
 pub fn json(c: &dyn Client, path: &str) -> Result<Value, Problem> {
@@ -94,8 +101,9 @@ impl Local {
     }
 }
 
-impl Client for Local {
-    fn get(&self, path: &str) -> Result<Answer, Problem> {
+impl Local {
+    /// The address for a path, and what proves that we may ask.
+    fn door(&self, path: &str) -> Result<(String, String), Problem> {
         if !path.starts_with('/') {
             return Err(Problem::Other("That isn't something to ask League".into()));
         }
@@ -108,15 +116,30 @@ impl Client for Local {
         // Empty for a moment while League starts.
         let Some(lock) = Lock::read(&text) else { return Err(Problem::Closed) };
         let auth = format!("Basic {}", base64(format!("riot:{}", lock.password).as_bytes()));
-        let asked = self.agent.get(format!("https://127.0.0.1:{}{path}", lock.port)).header("Authorization", auth).call();
-        let mut r = match asked {
-            Ok(r) => r,
-            Err(ureq::Error::Timeout(_)) => return Err(Problem::Other("League doesn't answer".into())),
-            // The file stays behind if League crashed.
-            Err(_) => return Err(Problem::Closed),
-        };
+        Ok((format!("https://127.0.0.1:{}{path}", lock.port), auth))
+    }
+}
+
+fn why(e: ureq::Error) -> Problem {
+    match e {
+        ureq::Error::Timeout(_) => Problem::Other("League doesn't answer".into()),
+        // The lockfile stays behind if League crashed.
+        _ => Problem::Closed,
+    }
+}
+
+impl Client for Local {
+    fn get(&self, path: &str) -> Result<Answer, Problem> {
+        let (url, auth) = self.door(path)?;
+        let mut r = self.agent.get(url).header("Authorization", auth).call().map_err(why)?;
         let body = r.body_mut().with_config().limit(64 * 1024 * 1024).read_to_vec();
         Ok(Answer { status: r.status().as_u16(), body: body.map_err(|_| Problem::Other("League stopped answering".into()))? })
+    }
+
+    fn save(&self, settings: &Value) -> Result<u16, Problem> {
+        let (url, auth) = self.door(SETTINGS)?;
+        let r = self.agent.patch(url).header("Authorization", auth).header("Content-Type", "application/json").send(settings.to_string());
+        Ok(r.map_err(why)?.status().as_u16())
     }
 }
 

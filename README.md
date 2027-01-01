@@ -139,9 +139,15 @@ A plugin is built into PugPlay and runs code on your PC with the same rights as 
 
 | Plugin | What it does |
 | --- | --- |
-| PugSkins | In development. Shows the League of Legends skins and chromas you own and lets you choose a preferred one for each champion. Your choices are kept on your PC, per League account. Saving them to League isn't possible yet. |
+| PugSkins | Shows the League of Legends skins and chromas you own, lets you choose a preferred one for each champion, and saves your choices to League as the last used skins. |
 
-PugSkins needs the League client to be open and logged in. It reads your skins, and the pictures for them, from the client on your own PC. It isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+PugSkins needs the League client to be open and logged in. It reads your skins, and the pictures for them, from the client on your own PC. Choices are kept on your PC for each League account, and nothing in League changes until you press Save to League. That isn't possible in a queue, in champion select or in a game.
+
+Before every save, PugSkins backs up League's champion select settings. It changes only the skins in the list of changes, and reads them back to check. Restore puts the skins from a backup back. The first backup and the newest 29 are kept for each account. If League has another skin than the one you saved, for example because you picked it in champion select, PugSkins tells you.
+
+It uses a part of the League client that Riot doesn't officially support for other programs, so an update of League can break it. It doesn't read or change the game, its files or its memory.
+
+It isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
 
 To add your own, put a folder in `app/plugins`, add it to the list in `app/src-tauri/src/plugins.rs` and build PugPlay. The folder holds:
 
@@ -176,7 +182,7 @@ Some games have their own rules:
 - To detect whether you are playing, it checks how long ago the last input was, not what you typed.
 - Measuring disk space only lists files and their sizes. It never changes or deletes game files.
 - While Roblox is open, PugPlay reads new lines of Roblox's own log to see which game you join or leave. It saves the game's public ID, name and icon, how long you played it and when you last did. Server IDs, IP addresses, private server details and the log itself are never shown, saved or sent. If you ignore Roblox and leave the Discord setting off, its log is not read.
-- PugSkins, if you turn it on, asks only the League client on your PC, at 127.0.0.1, while its page is open. The password that needs is read from League's lockfile each time, and is never saved, shown or logged. It saves your choices and League's number for your account on your PC, and sends nothing anywhere else.
+- PugSkins, if you turn it on, asks only the League client on your PC, at 127.0.0.1, while its page is open. The password that needs is read from League's lockfile each time, and is never saved, shown or logged. Your choices, the backups and League's number for your account are saved on your PC, and nothing is sent anywhere else.
 - PugPlay itself goes online only for these things:
   - **News** for your favorite games, and for a game whose page you open. Steam is sent the game's public app ID, and Riot's websites are asked for their public patch notes page. No account, cookie, playtime or library is sent. This happens at most every four hours per game, or when you press Refresh, and never while a game is running. The latest items are saved on your PC, as the source provides them and without any guarantee. Clicking one opens it in your browser.
   - **Cover art**, if you add a SteamGridDB key. It then sends SteamGridDB your key and the name or Steam app ID of the games it looks up. The key is stored in Windows Credential Manager.

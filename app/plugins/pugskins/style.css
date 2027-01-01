@@ -15,3 +15,16 @@
 .pugskins-chromas i { width: 16px; height: 16px; border-radius: 50%; }
 .pugskins-chromas [aria-pressed="true"] { border-color: var(--gold); }
 .pugskins-legal { max-width: 90ch; margin-top: 40px; font-size: 12px; }
+.pugskins-pending { margin-top: 16px; }
+.pugskins-pending .primary { margin: 0; }
+.pugskins-pending .primary:disabled { opacity: .45; }
+.pugskins-pending details { margin: 0; padding-bottom: 12px; }
+.pugskins-pending summary { color: var(--dim); font-weight: 400; }
+.pugskins-pending ul { max-height: 240px; overflow-y: auto; list-style: none; margin-top: 8px; padding: 0; }
+.pugskins-pending li button { display: flex; flex-wrap: wrap; gap: 4px 14px; width: 100%; padding: 6px 8px; border-radius: 6px; }
+.pugskins-pending li button:hover { background: var(--raised); }
+.pugskins-pending li b { min-width: 110px; font-weight: 600; }
+.pugskins-pending li small { color: var(--gold); }
+.pugskins-all { margin-left: auto; }
+.pugskins-backups { list-style: none; padding: 0; margin-top: 10px; }
+.pugskins-backups li { border-top: 1px solid var(--line); }

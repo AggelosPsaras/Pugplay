@@ -189,9 +189,14 @@ fn damaged_data_is_an_error_and_names_are_not_paths() {
     let dir = temp("data");
     let d = Data::new(dir.clone());
     assert_eq!(d.load::<u32>("choices"), Ok(None));
+    assert_eq!(d.names(), Ok(vec![]));
     d.save("choices", &1).unwrap();
     d.save("choices", &2).unwrap();
     assert_eq!(d.load::<u32>("choices"), Ok(Some(2)));
+    assert_eq!(d.names(), Ok(vec!["choices".to_string()]));
+    d.save("another", &1).unwrap();
+    d.remove("another").unwrap();
+    assert!(d.remove("another").is_err() && d.remove("../choices").is_err());
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::write(dir.join("choices.json"), "{").unwrap();
     assert!(d.load::<u32>("choices").is_err());
