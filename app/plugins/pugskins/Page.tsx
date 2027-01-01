@@ -6,7 +6,7 @@ import type { PageProps } from "../../src/plugins";
 import { shown as shownWindow } from "../../src/visible";
 import { Backups } from "./Backups";
 import {
-  chromaName, current, differs, discarded, filtered, find, hasSkins, isDefault, noneChosen, overwritten, pending, randomized, reset, skinName,
+  chromaName, current, differs, discarded, filtered, find, hasSkins, isDefault, noneChosen, overwritten, pending, reset, skinName,
   type Champion, type Choices, type Filter,
 } from "./grid";
 import { Picture } from "./Picture";
@@ -90,6 +90,7 @@ export default function PugSkins({ call, onError }: PageProps) {
   const [open, setOpen] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [resetting, setResetting] = useState(false);
   // What the last save or restore did.
   const [done, setDone] = useState<{ text: string; bad?: boolean } | null>(null);
 
@@ -251,8 +252,7 @@ export default function PugSkins({ call, onError }: PageProps) {
             </div>
             <span className="muted">{shown.length} of {mine.champions.length}</span>
             <span className="ask pugskins-all">
-              <button className="quiet" disabled={saving} title="A random skin you own for every champion" onClick={() => changeAll(randomized(mine.champions, mine.choices, Math.random))}>Randomize all</button>
-              <button className="quiet" disabled={saving} title="The default skin for every champion" onClick={() => changeAll(reset(mine.champions, mine.choices, mine.saved))}>Reset to default</button>
+              <button className="quiet" disabled={saving} title="The default skin for every champion" onClick={() => setResetting(true)}>Reset to default</button>
               <button className="quiet" disabled={saving} onClick={() => setRestoring(true)}>Restore</button>
             </span>
           </div>
@@ -284,6 +284,26 @@ export default function PugSkins({ call, onError }: PageProps) {
         producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of
         Riot Games, Inc.
       </p>
+      {resetting && mine && (
+        <Dialog title="Reset to default?" onClose={() => setResetting(false)}>
+          <p className="muted">
+            Are you sure? This chooses the default skin for every champion, in place of the skins you chose here. League changes only when you
+            press Save to League.
+          </p>
+          <div className="steps-end">
+            <button className="quiet" autoFocus onClick={() => setResetting(false)}>No</button>
+            <button
+              className="primary"
+              onClick={() => {
+                setResetting(false);
+                changeAll(reset(mine.champions, mine.choices, mine.saved));
+              }}
+            >
+              Yes
+            </button>
+          </div>
+        </Dialog>
+      )}
       {restoring && mine && (
         <Backups
           account={mine.account}

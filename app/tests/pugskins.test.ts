@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromaName, current, differs, discarded, filtered, find, hasSkins, noneChosen, overwritten, pending, randomized, reset, skinName, type Champion } from "../plugins/pugskins/grid.ts";
+import { chromaName, current, differs, discarded, filtered, find, hasSkins, noneChosen, overwritten, pending, reset, skinName, type Champion } from "../plugins/pugskins/grid.ts";
 
 const skin = (id: number, chromas: number[] = []) => ({ id, name: `${id}`, tile: "", chromas: chromas.map((id) => ({ id, name: `${id}`, colors: [] })) });
 const annie: Champion = { id: 1, name: "Annie", skins: [skin(1000)] };
@@ -58,15 +58,6 @@ test("overwritten is only what was saved from here and not chosen anew", () => {
   assert.equal(overwritten(leblanc, { 7: 7005 }, { 7: 7000 }, {}), false);
   assert.equal(overwritten(leblanc, { 7: 7006 }, { 7: 7000 }, { 7: 7005 }), false);
   assert.equal(overwritten(leblanc, { 7: 7005 }, { 7: 7005 }, { 7: 7005 }), false);
-});
-
-test("random skins are always owned, and never the default if there is another", () => {
-  for (const r of [0, 0.3, 0.6, 0.999]) {
-    const got = randomized(all, { 1: 1000 }, () => r);
-    assert.equal(got[1], 1000);
-    for (const c of [leblanc, sion]) assert.ok(find(c, got[c.id]) && !isNaN(got[c.id]) && got[c.id] !== c.skins[0].id);
-  }
-  assert.equal(randomized(all, {}, () => 0.999)[7], 7006);
 });
 
 test("reset chooses the default only where another skin is set", () => {

@@ -44,17 +44,6 @@ export const pending = (all: Champion[], choices: Choices, saved: Choices): Choi
 export const discarded = (all: Champion[], choices: Choices, saved: Choices): Choices =>
   Object.fromEntries(all.filter((c) => choices[c.id] !== undefined && !differs(c, choices, saved)).map((c) => [c.id, choices[c.id]]));
 
-/** A skin for every champion that has any, and one of its chromas or none. `random` is like Math.random. */
-export function randomized(all: Champion[], choices: Choices, random: () => number): Choices {
-  const one = <T,>(a: T[]) => a[Math.floor(random() * a.length)];
-  const next = { ...choices };
-  for (const c of all.filter(hasSkins)) {
-    const skin = one(c.skins.length > 1 ? c.skins.slice(1) : c.skins);
-    next[c.id] = one([skin.id, ...skin.chromas.map((x) => x.id)]);
-  }
-  return next;
-}
-
 /** The default skin for every champion that has another one now. */
 export function reset(all: Champion[], choices: Choices, saved: Choices): Choices {
   const next = { ...choices };

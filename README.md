@@ -147,6 +147,8 @@ Choices are kept for each League account, and nothing in League changes until yo
 
 Before every save, PugSkins backs up League's champion select settings. It changes only the skins in the list of changes, and reads them back to check. Restore puts the skins from a backup back. The first backup and the newest 29 are kept for each account. If League has another skin than the one you saved, for example because you picked it in champion select, PugSkins tells you.
 
+Saved skins were tested in the Practice Tool. Whether League also uses them in Arena, with Bravery, hasn't been tested yet.
+
 It uses a part of the League client that Riot doesn't officially support for other programs, so an update of League can break it. It doesn't read or change the game, its files or its memory.
 
 It isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
