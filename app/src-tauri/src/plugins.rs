@@ -16,7 +16,7 @@ fn sources() -> Vec<Source> {
     vec![Source {
         folder: "pugskins",
         manifest: include_str!("../../plugins/pugskins/plugin.json"),
-        make: || Box::new(pugskins::PugSkins),
+        make: || Box::new(pugskins::PugSkins::new()),
     }]
 }
 
@@ -57,7 +57,9 @@ pub fn turn_plugin(s: State<Store>, h: State<Arc<Host>>, id: String, on: bool) -
     h.turn(&id, on)
 }
 
-#[tauri::command(async)]
-pub fn call_plugin(h: State<Arc<Host>>, id: String, name: String, args: Value) -> Res<Value> {
-    h.call(&id, &name, args)
+/// On a thread of its own, as a plugin can wait for something slow.
+#[tauri::command]
+pub async fn call_plugin(app: AppHandle, id: String, name: String, args: Value) -> Res<Value> {
+    let host = app.state::<Arc<Host>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || host.call(&id, &name, args)).await.map_err(text)?
 }

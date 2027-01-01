@@ -1,0 +1,17 @@
+.pugskins .search { max-width: 300px; margin: 0; }
+.pugskins .bar { flex-wrap: wrap; gap: 14px; margin: 16px 0 18px; }
+.pugskins .card { display: block; width: 100%; }
+.pugskins .tile { display: block; }
+.pugskins .face, .pugskins-skins .face { aspect-ratio: 1; }
+.pugskins-skins .card { display: block; }
+.pugskins-skins [aria-pressed="true"] .face { box-shadow: 0 0 0 2px var(--gold); }
+.pugskins .face > span:first-child { display: block; height: 100%; }
+.pugskins-name { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pugskins .tile + .pugskins-name { margin-top: 8px; font-weight: 600; }
+.pugskins-skins .pugskins-name { margin-top: 6px; font-size: 13px; white-space: normal; }
+.pugskins-gap { margin-top: 14px; }
+.pugskins-chromas { display: flex; flex-wrap: wrap; gap: 8px; }
+.pugskins-chromas button { display: inline-flex; align-items: center; gap: 8px; }
+.pugskins-chromas i { width: 16px; height: 16px; border-radius: 50%; }
+.pugskins-chromas [aria-pressed="true"] { border-color: var(--gold); }
+.pugskins-legal { max-width: 90ch; margin-top: 40px; font-size: 12px; }

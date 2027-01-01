@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 pugplay = { path = "../.." }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ureq = "3"
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"

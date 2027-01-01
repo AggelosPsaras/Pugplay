@@ -1,0 +1,163 @@
+//! Talks to the League client that runs on this PC, the way its own window
+//! does. Nothing here can reach another computer, and only reading is possible.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Why League can't answer right now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Problem {
+    Closed,
+    /// Open, but nobody is logged in yet.
+    Login,
+    /// Something unexpected, to show as it is.
+    Other(String),
+}
+
+pub struct Answer {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// One GET request. The tests have a League of their own.
+pub trait Client: Send + Sync {
+    fn get(&self, path: &str) -> Result<Answer, Problem>;
+}
+
+pub fn json(c: &dyn Client, path: &str) -> Result<Value, Problem> {
+    let a = c.get(path)?;
+    if a.status != 200 {
+        return Err(Problem::Other(format!("League answered with error {}", a.status)));
+    }
+    serde_json::from_slice(&a.body).map_err(|_| Problem::Other("League's answer can't be read".into()))
+}
+
+/// The port and password League writes down while it runs. Has no Debug, so
+/// the password can't end up in a message.
+struct Lock {
+    port: u16,
+    password: String,
+}
+
+impl Lock {
+    fn read(text: &str) -> Option<Lock> {
+        let p: Vec<&str> = text.trim().split(':').collect();
+        let [_, _, port, password, "https"] = p[..] else { return None };
+        (!password.is_empty()).then_some(Lock { port: port.parse().ok()?, password: password.into() })
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = c.iter().fold(0u32, |n, b| n << 8 | *b as u32) << (8 * (3 - c.len()));
+        for i in 0..4 {
+            out.push(if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// League's folder, as Riot's launcher wrote it down.
+fn folder() -> Option<PathBuf> {
+    let data = std::env::var("PROGRAMDATA").ok()?;
+    let games = pugplay::scan::riot(Path::new(&data));
+    games.into_iter().find(|g| g.id == pugplay::matcher::LEAGUE).map(|g| g.detect.path().clone())
+}
+
+pub struct Local {
+    agent: ureq::Agent,
+    find: fn() -> Option<PathBuf>,
+}
+
+impl Local {
+    pub fn new() -> Self {
+        Self::at(folder)
+    }
+
+    pub fn at(find: fn() -> Option<PathBuf>) -> Self {
+        // League makes its own certificate, so it can't be checked. That is only
+        // fine because `get` never asks anything but 127.0.0.1.
+        let tls = ureq::tls::TlsConfig::builder().disable_verification(true).build();
+        let agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .proxy(None)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into();
+        Local { agent, find }
+    }
+}
+
+impl Client for Local {
+    fn get(&self, path: &str) -> Result<Answer, Problem> {
+        if !path.starts_with('/') {
+            return Err(Problem::Other("That isn't something to ask League".into()));
+        }
+        let file = (self.find)().ok_or(Problem::Closed)?.join("lockfile");
+        let text = match std::fs::read_to_string(file) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Problem::Closed),
+            Err(_) => return Err(Problem::Other("League's lockfile can't be read".into())),
+        };
+        // Empty for a moment while League starts.
+        let Some(lock) = Lock::read(&text) else { return Err(Problem::Closed) };
+        let auth = format!("Basic {}", base64(format!("riot:{}", lock.password).as_bytes()));
+        let asked = self.agent.get(format!("https://127.0.0.1:{}{path}", lock.port)).header("Authorization", auth).call();
+        let mut r = match asked {
+            Ok(r) => r,
+            Err(ureq::Error::Timeout(_)) => return Err(Problem::Other("League doesn't answer".into())),
+            // The file stays behind if League crashed.
+            Err(_) => return Err(Problem::Closed),
+        };
+        let body = r.body_mut().with_config().limit(64 * 1024 * 1024).read_to_vec();
+        Ok(Answer { status: r.status().as_u16(), body: body.map_err(|_| Problem::Other("League stopped answering".into()))? })
+    }
+}
+
+/// A picture from League as an address the page can show.
+pub fn picture(c: &dyn Client, path: &str) -> Result<String, Problem> {
+    let fine = |b: u8| b.is_ascii_alphanumeric() || b"/._-".contains(&b);
+    if !path.starts_with("/lol-game-data/assets/") || path.contains("..") || !path.bytes().all(fine) {
+        return Err(Problem::Other("That isn't one of League's pictures".into()));
+    }
+    let a = c.get(path)?;
+    let kind = match pugplay::covers::image_ext(&a.body) {
+        Some("jpg") => "jpeg",
+        Some(k) if a.status == 200 => k,
+        _ => return Err(Problem::Other("League doesn't have that picture".into())),
+    };
+    Ok(format!("data:image/{kind};base64,{}", base64(&a.body)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_is_standard() {
+        let all: Vec<String> = ["", "f", "fo", "foo", "riot:a"].iter().map(|s| base64(s.as_bytes())).collect();
+        assert_eq!(all, ["", "Zg==", "Zm8=", "Zm9v", "cmlvdDph"]);
+    }
+
+    #[test]
+    fn only_a_complete_lockfile_counts() {
+        let l = Lock::read("LeagueClient:1:2999:secret:https\n").unwrap();
+        assert_eq!((l.port, l.password.as_str()), (2999, "secret"));
+        for bad in ["", "LeagueClient:1:2999", "L:1:x:secret:https", "L:1:2999::https", "L:1:2999:secret:http"] {
+            assert!(Lock::read(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn closed_without_a_lockfile() {
+        assert_eq!(Local::at(|| None).get("/x").err(), Some(Problem::Closed));
+        assert_eq!(Local::at(|| Some("no such folder".into())).get("/x").err(), Some(Problem::Closed));
+        assert!(matches!(Local::at(|| None).get("@example.com/"), Err(Problem::Other(_))));
+    }
+}
