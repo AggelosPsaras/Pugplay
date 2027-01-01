@@ -1,0 +1,9 @@
+{
+  "id": "pugskins",
+  "name": "PugSkins",
+  "version": "0.1.0",
+  "description": "Choose a preferred skin for each League of Legends champion before you queue",
+  "icon": "icon.svg",
+  "entry": "Page.tsx",
+  "minPugplay": "0.3.0"
+}

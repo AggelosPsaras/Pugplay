@@ -2,6 +2,7 @@
 
 mod commands;
 mod news;
+mod plugins;
 mod presence;
 mod sizes;
 mod tracking;
@@ -60,7 +61,9 @@ fn quit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         app.state::<presence::Presence>().stop();
+        // Playtime is saved first.
         app.state::<tracking::Tracking>().stop();
+        plugins::stop(&app);
         app.exit(0);
     });
 }
@@ -94,6 +97,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(news::News::start(app.handle().clone(), file.clone()));
     update::start(file.clone());
     app.manage(tracking::Tracking::start(app.handle().clone(), file));
+    plugins::start(app.handle(), &dir);
 
     // Autostart used to run the command-line tracker.
     if win::autostart_command().is_some_and(|c| c.contains("track --hidden")) {
@@ -173,6 +177,9 @@ fn main() {
             news::want_news,
             news::see_news,
             news::open_news,
+            plugins::plugins,
+            plugins::turn_plugin,
+            plugins::call_plugin,
             presence::discord_roblox,
             presence::set_discord_roblox,
             sizes::refresh_size,

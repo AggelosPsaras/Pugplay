@@ -26,6 +26,7 @@ It has a desktop app and a command-line version that share the same data.
 - Cover art from your Steam files and, optionally, SteamGridDB, or your own pictures
 - A News page with the latest patch notes and news for your favorite Steam and Riot games, and a dot on a cover when there is a new patch
 - A Storage page with the space each game uses, its folder and the free space on each drive. Click a drive to see only its games
+- Optional plugins that come with PugPlay, off until you turn them on
 
 ## Supported launchers
 
@@ -112,6 +113,8 @@ To make a group, click the + above the covers and type a name. Then drag covers 
 
 The News page shows patch notes and news for your favorite Steam and Riot games, newest first, for all of them or one, and only patches if you like. Click an item to open it in your browser. A game's own page has its latest few items. A dot on a favorite's cover means there is a patch you haven't seen, and goes away once you have. Riot games have patch notes only. For Steam games, PugPlay goes by the developer's label and the title, so it can sometimes mistake what is a patch.
 
+The Plugins page lists the optional features that come with PugPlay and turns each one on or off. A plugin that is on has its own page at the top of the window. If one fails, it is switched off and the Plugins page shows why, while the rest of PugPlay goes on.
+
 To download missing cover art, create a free [SteamGridDB](https://www.steamgriddb.com) API key and add it in Settings, which lists the steps. PugPlay also offers this the first time you open it. PugPlay never replaces a cover you chose yourself.
 
 ### Command line
@@ -129,6 +132,23 @@ To download missing cover art, create a free [SteamGridDB](https://www.steamgrid
 | `pugplay autostart on\|off` | Start tracking when you sign in to Windows |
 
 Only one copy tracks at a time. If the command-line version is tracking, the app waits and takes over when it stops.
+
+## Plugins
+
+A plugin is built into PugPlay and runs code on your PC with the same rights as PugPlay. PugPlay never downloads or installs plugins, and a plugin that is off does nothing.
+
+| Plugin | What it does |
+| --- | --- |
+| PugSkins | In development. It will let you choose a preferred skin for each League of Legends champion before you queue. So far it only has an empty page and doesn't talk to League. |
+
+To add your own, put a folder in `app/plugins`, add it to the list in `app/src-tauri/src/plugins.rs` and build PugPlay. The folder holds:
+
+- `plugin.json` with `id` (the folder's name), `name`, `version`, `description`, `icon`, `entry` and `minPugplay`
+- the icon, as SVG or PNG
+- the page that `entry` names, a React component in a `.tsx` file
+- `mod.rs`, with a type that implements `Plugin` from `src/plugins.rs`: what to do when it starts and stops, and what its page can ask for
+
+A plugin keeps its settings and data in its own folder in `%LOCALAPPDATA%\PugPlay\plugins`. Errors and panics in a plugin are caught, but it runs inside PugPlay, so a crash of the whole program is not.
 
 ## How tracking works
 
@@ -168,6 +188,7 @@ Some games have their own rules:
 | `src` | Core library and command-line version, in Rust |
 | `app/src-tauri` | Desktop app: window, tray and commands, using Tauri |
 | `app/src` | Interface, in React and TypeScript |
+| `app/plugins` | Plugins, each in its own folder |
 | `app/src-tauri/nsis` | What the installer does and says |
 | `logo` | The logo in each size, and the Windows icon |
 | `tests`, `app/tests` | Tests |

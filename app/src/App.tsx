@@ -16,6 +16,8 @@ import { Close, Funnel, Plus, Search, Sliders } from "./Icons";
 import { Loading } from "./Loading";
 import { byRecent, live, playLabel, shelf, type State } from "./now";
 import { Settings } from "./Settings";
+import { PluginPage, PluginsPage } from "./PluginsPage";
+import type { Plugin } from "./plugins";
 import { Storage } from "./Storage";
 import { Menu, type MenuItem } from "./Menu";
 import { STAY } from "./rotate";
@@ -25,7 +27,8 @@ import pug from "../../logo/pugplay-pug-small.svg";
 type Sort = "recent" | "played" | "name" | "size";
 type Toast = { text: string; bad?: boolean; undo?: () => void };
 const SORTS: [Sort, string][] = [["name", "Name"], ["recent", "Recent"], ["played", "Most played"], ["size", "Size"]];
-const PAGES = { library: "Library", news: "News", storage: "Storage" };
+const PAGES = { library: "Library", news: "News", storage: "Storage", plugins: "Plugins" };
+type Page = keyof typeof PAGES | { plugin: string };
 const NOTHING: Running[] = [];
 const NO_STORES: string[] = [];
 /** What a menu is for. */
@@ -66,7 +69,10 @@ export default function App() {
   // The menu that was open when the mouse was pressed, which closes it.
   const pressedOn = useRef<For["kind"]>(undefined);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [page, setPage] = useState<"library" | "news" | "storage">("library");
+  const [page, setPage] = useState<Page>("library");
+  const [plugins, setPlugins] = useState<Plugin[]>([]);
+  // Errors of plugins' pages, until the plugin is turned off or on or its page opens again.
+  const [broken, setBroken] = useState<Record<string, string>>({});
   const [news, setNews] = useState<News | null>(null);
   const [rotate, setRotate] = useState(() => localStorage.getItem("rotate") !== "0");
   const noMotion = useSyncExternalStore(calm.onChange, calm.now);
@@ -128,6 +134,13 @@ export default function App() {
     const get = () => void api.news().then(setNews, fail);
     get();
     const off = listen("news", get);
+    return () => void off.then((f) => f());
+  }, [fail]);
+
+  useEffect(() => {
+    const get = () => void api.plugins().then(setPlugins, fail);
+    get();
+    const off = listen("plugins", get);
     return () => void off.then((f) => f());
   }, [fail]);
 
@@ -445,6 +458,11 @@ export default function App() {
       { label: "Delete", run: () => deleteGroup(group) },
     ]];
   }
+  const working = plugins.filter((p) => p.state === "on");
+  // One that stopped working leads to its error.
+  const plugin = typeof page === "object" ? working.find((p) => p.id === page.plugin) : undefined;
+  const builtIn = typeof page === "object" ? (plugin ? null : "plugins") : page;
+  const mend = (id: string) => setBroken(({ [id]: _, ...rest }) => rest);
   const menuNow = menu && menuItems(menu.of);
 
   return (
@@ -453,16 +471,29 @@ export default function App() {
       <header className="top">
         <div className="brand"><img src={pug} alt="" draggable={false} /><span>PugPlay</span></div>
         <nav>
-          {(["library", "news", "storage"] as const).map((p) => (
+          {(["library", "news", "storage", "plugins"] as const).map((p) => (
             <button
               key={p}
-              aria-current={page === p ? "page" : undefined}
+              aria-current={builtIn === p ? "page" : undefined}
               onClick={() => {
                 setPage(p);
                 setOpenId(null);
               }}
             >
               {PAGES[p]}
+            </button>
+          ))}
+          {working.map((p) => (
+            <button
+              key={`plugin ${p.id}`}
+              aria-current={plugin === p ? "page" : undefined}
+              onClick={() => {
+                if (plugin !== p) mend(p.id);
+                setPage({ plugin: p.id });
+                setOpenId(null);
+              }}
+            >
+              {p.manifest!.name}
             </button>
           ))}
         </nav>
@@ -498,6 +529,21 @@ export default function App() {
       {page === "storage" && (
         <main inert={!!opened}>
           <Storage games={all} onOpen={(g) => setOpenId(g.id)} onError={fail} />
+        </main>
+      )}
+      {builtIn === "plugins" && (
+        <main inert={!!opened}>
+          <PluginsPage plugins={plugins} broken={broken} onTurn={mend} onError={fail} />
+        </main>
+      )}
+      {plugin && (
+        <main inert={!!opened}>
+          <PluginPage
+            key={plugin.id}
+            manifest={plugin.manifest!}
+            onBroken={(error) => setBroken((b) => ({ ...b, [plugin.id]: error }))}
+            onError={fail}
+          />
         </main>
       )}
       <main inert={!!opened} hidden={page !== "library"}>
@@ -605,7 +651,7 @@ export default function App() {
         <GamePage
           key={opened.id}
           game={opened}
-          back={PAGES[page]}
+          back={PAGES[builtIn ?? "library"]}
           onFolder={() => void chooseFolder(opened.id, opened.name).catch(fail)}
           state={stateOf(opened)}
           since={now.find((l) => l.game.id === opened.id)?.since}

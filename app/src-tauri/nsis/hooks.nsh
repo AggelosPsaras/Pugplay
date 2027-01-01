@@ -119,6 +119,7 @@ Var DesktopBefore
     Delete "${DATADIR}\pugplay*.db-wal"
     Delete "${DATADIR}\pugplay*.db-shm"
     RMDir /r "${DATADIR}\covers"
+    RMDir /r "${DATADIR}\plugins"
     RMDir "${DATADIR}"
     System::Call 'advapi32::CredDeleteW(w "${PRODUCTNAME} SteamGridDB key", i 1, i 0)'
   ${EndIf}

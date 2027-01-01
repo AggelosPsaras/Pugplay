@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Folders } from "./drives";
 import type { Group } from "./groups";
 import type { News } from "./news";
+import type { Plugin } from "./plugins";
 
 export type Game = {
   id: string;
@@ -90,6 +91,10 @@ export const api = {
   setDiscordRoblox: (on: boolean) => invoke<void>("set_discord_roblox", { on }),
   versions: () => invoke<[current: string, newer: string | null]>("versions"),
   openReleases: () => invoke<void>("open_releases"),
+  plugins: () => invoke<Plugin[]>("plugins"),
+  turnPlugin: (id: string, on: boolean) => invoke<void>("turn_plugin", { id, on }),
+  /** Asks the part of a plugin that runs outside its page. */
+  callPlugin: <T>(id: string, name: string, args: unknown) => invoke<T>("call_plugin", { id, name, args }),
   visible: () => invoke<boolean>("visible"),
   status: () => invoke<Status>("status"),
 };

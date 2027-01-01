@@ -7,6 +7,7 @@ pub mod matcher;
 pub mod minecraft;
 pub mod model;
 pub mod news;
+pub mod plugins;
 pub mod roblox;
 #[cfg(windows)]
 pub mod runner;
